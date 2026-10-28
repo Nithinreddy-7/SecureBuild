@@ -1,0 +1,8 @@
+rules:
+  - id: python-security
+    patterns:
+      - pattern: eval(...)
+    message: "Avoid eval()"
+    severity: ERROR
+    languages:
+      - python\n

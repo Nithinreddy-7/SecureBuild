@@ -1,0 +1,7 @@
+db:
+  auto-update: true
+  cache-dir: ".grype/db"
+match:
+  java:
+    using-cpes: true
+output: json\n

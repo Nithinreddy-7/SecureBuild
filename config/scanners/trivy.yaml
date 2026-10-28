@@ -1,0 +1,15 @@
+severity:
+  - UNKNOWN
+  - LOW
+  - MEDIUM
+  - HIGH
+  - CRITICAL
+skip-dirs:
+  - "node_modules"
+  - ".git"
+skip-files:
+  - "package-lock.json"
+vuln-type:
+  - os
+  - library
+format: json\n

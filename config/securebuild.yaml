@@ -1,0 +1,223 @@
+# =============================================================================
+# SecureBuild Platform Configuration
+#
+# Central configuration for the SecureBuild supply-chain security platform.
+# Override settings via environment variables prefixed with SECUREBUILD_.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# API Settings
+# ---------------------------------------------------------------------------
+api:
+  base_url: "http://localhost:8000"
+  api_version: "v1"
+  api_key: "${SECUREBUILD_API_KEY}"
+  rate_limit:
+    requests_per_minute: 120
+    burst: 30
+  timeout_seconds: 30
+  cors_origins:
+    - "http://localhost:3000"
+    - "https://securebuild.example.com"
+
+# ---------------------------------------------------------------------------
+# Scanner Configuration
+# ---------------------------------------------------------------------------
+scanners:
+  dependency:
+    enabled: true
+    tool: "grype"
+    version: "0.82.0"
+    config_file: "config/scanners/grype.yaml"
+    timeout_seconds: 300
+    severity_threshold: "medium"        # Minimum severity to report
+    databases: ["osv", "nvd", "github"]
+
+  container:
+    enabled: true
+    tool: "trivy"
+    version: "0.55.0"
+    config_file: "config/scanners/trivy.yaml"
+    timeout_seconds: 600
+    severity_threshold: "medium"
+    scan_types: ["vuln", "misconfig", "secret"]
+
+  sast:
+    enabled: true
+    tool: "semgrep"
+    version: "1.90.0"
+    config_file: "config/scanners/semgrep.yaml"
+    timeout_seconds: 600
+    rulesets:
+      - "p/security-audit"
+      - "p/owasp-top-ten"
+      - "p/secrets"
+    severity_threshold: "warning"
+
+  secret:
+    enabled: true
+    tool: "gitleaks"
+    version: "8.21.0"
+    config_file: "config/scanners/gitleaks.toml"
+    timeout_seconds: 120
+    scan_history: true                  # Scan git history, not just working tree
+    entropy_threshold: 4.0
+
+  sbom:
+    enabled: true
+    tool: "syft"
+    version: "1.14.0"
+    output_format: "cyclonedx-json"     # cyclonedx-json | spdx-json
+    spec_version: "1.5"
+
+  license:
+    enabled: true
+    timeout_seconds: 120
+
+# ---------------------------------------------------------------------------
+# Notification Settings
+# ---------------------------------------------------------------------------
+notifications:
+  slack:
+    enabled: true
+    webhook_url: "${SECUREBUILD_SLACK_WEBHOOK}"
+    channels:
+      critical: "#security-incidents"
+      high: "#security-alerts"
+      medium: "#security-updates"
+      low: "#security-digest"
+
+  email:
+    enabled: true
+    smtp_host: "smtp.example.com"
+    smtp_port: 587
+    from_address: "securebuild@example.com"
+    recipients:
+      security_team: ["security@example.com"]
+      engineering: ["engineering-leads@example.com"]
+      executive: ["ciso@example.com", "cto@example.com"]
+
+  pagerduty:
+    enabled: true
+    integration_key: "${SECUREBUILD_PAGERDUTY_KEY}"
+    severity_filter: ["critical"]       # Only page for critical
+
+  webhooks:
+    enabled: true
+    endpoints:
+      - url: "${SECUREBUILD_CUSTOM_WEBHOOK_URL}"
+        events: ["vulnerability.new", "scan.completed", "remediation.completed"]
+        secret: "${SECUREBUILD_WEBHOOK_SECRET}"
+
+# ---------------------------------------------------------------------------
+# Remediation Settings
+# ---------------------------------------------------------------------------
+remediation:
+  auto_approve_severity:
+    - "low"                             # Auto-approve low severity fixes
+  require_approval_for:
+    - "critical"                        # Always require approval for critical
+    - "high"                            # Always require approval for high
+  max_concurrent_workflows: 10
+  auto_create_pr: true                  # Automatically create PRs with dependency updates
+  auto_trigger_pipeline: true           # Trigger CI/CD on remediation
+  allowed_strategies:
+    - "update_dependency"
+    - "patch"
+    - "workaround"
+    - "accept_risk"
+
+# ---------------------------------------------------------------------------
+# Continuous Monitoring Settings
+# ---------------------------------------------------------------------------
+monitoring:
+  enabled: true
+  scan_interval_hours: 6                # How often to check for new CVEs
+  cve_feeds:
+    - name: "NVD"
+      url: "https://services.nvd.nist.gov/rest/json/cves/2.0"
+      enabled: true
+    - name: "OSV"
+      url: "https://api.osv.dev/v1/query"
+      enabled: true
+    - name: "GitHub Advisories"
+      url: "https://api.github.com/advisories"
+      enabled: true
+      token: "${GITHUB_TOKEN}"
+  retention_days: 365                   # How long to keep historical data
+  correlation_batch_size: 100           # SBOMs to correlate per batch
+
+# ---------------------------------------------------------------------------
+# Policy Settings
+# ---------------------------------------------------------------------------
+policy:
+  security_gate:
+    max_critical: 0                     # Zero tolerance for critical
+    max_high: 5
+    max_medium: 20
+    max_low: -1                         # No limit on low
+    fail_on_secrets: true
+    fail_on_missing_sbom: true
+
+  license_compliance:
+    blocked_licenses:
+      - "GPL-3.0"
+      - "AGPL-3.0"
+    warn_licenses:
+      - "LGPL-2.1"
+      - "LGPL-3.0"
+      - "MPL-2.0"
+    require_review:
+      - "UNKNOWN"
+    allowed_in_dev_only:
+      - "GPL-2.0"
+
+  container_security:
+    require_non_root: true
+    block_latest_tag: true
+    approved_base_images:
+      - "python:3.11-slim"
+      - "python:3.12-slim"
+      - "node:20-alpine"
+      - "node:22-alpine"
+      - "golang:1.22-alpine"
+      - "alpine:3.19"
+      - "alpine:3.20"
+      - "gcr.io/distroless/static-debian12"
+      - "gcr.io/distroless/base-debian12"
+
+  dependency_age:
+    max_age_days: 730                   # 2 years
+    warn_age_days: 365                  # 1 year
+
+# ---------------------------------------------------------------------------
+# Environment-Specific Overrides
+# ---------------------------------------------------------------------------
+environments:
+  dev:
+    policy:
+      security_gate:
+        max_critical: 5
+        max_high: 20
+        fail_on_secrets: false
+      license_compliance:
+        blocked_licenses: ["AGPL-3.0"]  # Only block AGPL in dev
+    monitoring:
+      scan_interval_hours: 24           # Less frequent in dev
+    remediation:
+      auto_trigger_pipeline: false
+
+  staging:
+    policy:
+      security_gate:
+        max_critical: 1
+        max_high: 10
+    monitoring:
+      scan_interval_hours: 12
+    remediation:
+      require_approval_for: ["critical"]
+
+  prod:
+    # Production uses all defaults (strictest settings)
+    monitoring:
+      scan_interval_hours: 4            # More frequent in prod

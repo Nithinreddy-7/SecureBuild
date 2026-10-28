@@ -1,0 +1,183 @@
+pipeline {
+    agent any
+
+    environment {
+        TRIVY_VERSION = '0.55.0'
+        GRYPE_VERSION = '0.82.0'
+        SYFT_VERSION = '1.14.0'
+        SEMGREP_VERSION = '1.90.0'
+        GITLEAKS_VERSION = '8.21.0'
+        
+        # Thresholds
+        CRITICAL_VULN_THRESHOLD = '0'
+        HIGH_VULN_THRESHOLD = '5'
+        
+        # API config
+        SECUREBUILD_API_URL = credentials('securebuild-api-url')
+        SECUREBUILD_API_KEY = credentials('securebuild-api-key')
+        
+        # Docker Registry
+        DOCKER_REGISTRY = 'registry.example.com'
+        IMAGE_NAME = 'securebuild-app'
+        IMAGE_TAG = "${env.BUILD_ID}"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                secureBuildNotify(stage: 'Checkout', status: 'started')
+            }
+        }
+
+        stage('Pre-Build Security') {
+            steps {
+                script {
+                    echo "Running Gitleaks..."
+                    sh "gitleaks detect --source . -v --report-format json --report-path gitleaks-report.json"
+                    secureBuildScan(tool: 'gitleaks', reportPath: 'gitleaks-report.json')
+                }
+            }
+        }
+
+        stage('Dependency Install') {
+            steps {
+                dir('backend') {
+                    sh 'pip install -r requirements.txt'
+                }
+                dir('frontend') {
+                    sh 'npm install'
+                }
+            }
+        }
+
+        stage('SBOM Generation') {
+            steps {
+                script {
+                    echo "Generating SBOM..."
+                    sh "syft . -o cyclonedx-json > sbom.json"
+                    secureBuildScan(tool: 'syft', reportPath: 'sbom.json')
+                }
+            }
+        }
+
+        stage('Parallel Scans') {
+            parallel {
+                stage('SAST Scan') {
+                    steps {
+                        script {
+                            echo "Running Semgrep..."
+                            sh "semgrep scan --config p/security-audit --json --output semgrep-report.json"
+                            secureBuildScan(tool: 'semgrep', reportPath: 'semgrep-report.json')
+                        }
+                    }
+                }
+                stage('Dependency Scan') {
+                    steps {
+                        script {
+                            echo "Running Grype..."
+                            sh "grype sbom:sbom.json -o json > grype-report.json"
+                            secureBuildScan(tool: 'grype', reportPath: 'grype-report.json')
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo "Building application..."
+                # Build steps here
+            }
+        }
+
+        stage('Container Build') {
+            steps {
+                script {
+                    sh "docker build -t ${DOCKER_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG} -f backend/Dockerfile backend/"
+                }
+            }
+        }
+
+        stage('Container Scan') {
+            steps {
+                script {
+                    sh "trivy image --format json --output trivy-report.json ${DOCKER_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
+                    secureBuildScan(tool: 'trivy', reportPath: 'trivy-report.json')
+                }
+            }
+        }
+
+        stage('Tests') {
+            parallel {
+                stage('Unit Tests') {
+                    steps {
+                        echo "Running unit tests..."
+                    }
+                }
+                stage('Integration Tests') {
+                    steps {
+                        echo "Running integration tests..."
+                    }
+                }
+            }
+        }
+
+        stage('Security Gate') {
+            steps {
+                script {
+                    echo "Checking thresholds..."
+                    // Call SecureBuild API to determine gate status based on reports
+                    def gateStatus = sh(script: "curl -s -H 'Authorization: Bearer ${SECUREBUILD_API_KEY}' ${SECUREBUILD_API_URL}/api/v1/gates/evaluate?build_id=${env.BUILD_ID}", returnStdout: true).trim()
+                    if (gateStatus != 'PASS') {
+                        error("Security gate failed: ${gateStatus}")
+                    }
+                }
+            }
+        }
+
+        stage('Push to Registry') {
+            steps {
+                script {
+                    echo "Pushing image..."
+                    // sh "docker push ${DOCKER_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
+                }
+            }
+        }
+
+        stage('Deploy to Staging') {
+            steps {
+                echo "Deploying to staging..."
+            }
+        }
+
+        stage('Post-Deploy Scan') {
+            steps {
+                echo "Running runtime security checks..."
+            }
+        }
+
+        stage('Promote to Production') {
+            input {
+                message "Deploy to production?"
+                ok "Deploy"
+            }
+            steps {
+                echo "Deploying to production..."
+                secureBuildNotify(stage: 'Production Deploy', status: 'completed')
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: '*-report.json', allowEmptyArchive: true
+        }
+        failure {
+            secureBuildNotify(stage: 'Pipeline', status: 'failed')
+        }
+        success {
+            secureBuildNotify(stage: 'Pipeline', status: 'success')
+        }
+    }
+}\n

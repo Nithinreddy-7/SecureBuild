@@ -1,0 +1,50 @@
+import asyncio
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from config import settings
+from database import engine, Base
+from routers import (
+    apps_router, sbom_router, vulns_router, scans_router,
+    remediation_router, pipelines_router, dashboard_router, webhooks_router
+)
+from tasks.continuous_monitor import continuous_monitor_task
+from tasks.scheduled_scans import scheduled_scan_task
+
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+app = FastAPI(title=settings.PROJECT_NAME, version=settings.VERSION)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.on_event("startup")
+async def startup_event():
+    logger.info("Initializing database...")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    
+    logger.info("Starting background tasks...")
+    asyncio.create_task(continuous_monitor_task())
+    asyncio.create_task(scheduled_scan_task())
+
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy"}
+
+app.include_router(apps_router, prefix=f"{settings.API_V1_STR}/applications", tags=["applications"])
+app.include_router(sbom_router, prefix=f"{settings.API_V1_STR}/sboms", tags=["sboms"])
+app.include_router(vulns_router, prefix=f"{settings.API_V1_STR}/vulnerabilities", tags=["vulnerabilities"])
+app.include_router(scans_router, prefix=f"{settings.API_V1_STR}/scans", tags=["scans"])
+app.include_router(remediation_router, prefix=f"{settings.API_V1_STR}/remediation", tags=["remediation"])
+app.include_router(pipelines_router, prefix=f"{settings.API_V1_STR}/pipelines", tags=["pipelines"])
+app.include_router(dashboard_router, prefix=f"{settings.API_V1_STR}/dashboard", tags=["dashboard"])
+app.include_router(webhooks_router, prefix=f"{settings.API_V1_STR}/webhooks", tags=["webhooks"])

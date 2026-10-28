@@ -1,0 +1,52 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - ENV=development
+    volumes:
+      - ./backend:/app
+    networks:
+      - securebuild-network
+    depends_on:
+      - db
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    networks:
+      - securebuild-network
+
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: securebuild
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: securebuild
+    ports:
+      - "5432:5432"
+    networks:
+      - securebuild-network
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+networks:
+  securebuild-network:
+    driver: bridge
+
+volumes:
+  pgdata:\n
