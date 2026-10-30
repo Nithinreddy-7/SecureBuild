@@ -6,6 +6,7 @@ from .remediation import router as remediation_router
 from .pipelines import router as pipelines_router
 from .dashboard import router as dashboard_router
 from .webhooks import router as webhooks_router
+from .gates import router as gates_router
 
 __all__ = [
     "apps_router",
@@ -15,5 +16,6 @@ __all__ = [
     "remediation_router",
     "pipelines_router",
     "dashboard_router",
-    "webhooks_router"
+    "webhooks_router",
+    "gates_router"
 ]

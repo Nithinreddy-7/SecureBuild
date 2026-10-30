@@ -6,7 +6,8 @@ from config import settings
 from database import engine, Base
 from routers import (
     apps_router, sbom_router, vulns_router, scans_router,
-    remediation_router, pipelines_router, dashboard_router, webhooks_router
+    remediation_router, pipelines_router, dashboard_router, webhooks_router,
+    gates_router
 )
 from tasks.continuous_monitor import continuous_monitor_task
 from tasks.scheduled_scans import scheduled_scan_task
@@ -48,3 +49,4 @@ app.include_router(remediation_router, prefix=f"{settings.API_V1_STR}/remediatio
 app.include_router(pipelines_router, prefix=f"{settings.API_V1_STR}/pipelines", tags=["pipelines"])
 app.include_router(dashboard_router, prefix=f"{settings.API_V1_STR}/dashboard", tags=["dashboard"])
 app.include_router(webhooks_router, prefix=f"{settings.API_V1_STR}/webhooks", tags=["webhooks"])
+app.include_router(gates_router, prefix=f"{settings.API_V1_STR}/gates", tags=["gates"])

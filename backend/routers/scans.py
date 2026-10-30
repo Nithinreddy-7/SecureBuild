@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, UploadFile, File, Form
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
-from typing import List
+from typing import List, Optional
 from datetime import datetime
+import json
 
 from database import get_db
 from models.scan import ScanResult
@@ -118,3 +119,64 @@ async def get_scan_summary(app_id: str, db: AsyncSession = Depends(get_db)):
         "critical": total_crit,
         "high": total_high
     }
+
+@router.post("/upload")
+async def upload_scan_report(
+    tool: str = Form(...),
+    build_id: Optional[str] = Form(None),
+    report: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db)
+):
+    """Receives scan artifacts (Gitleaks, Syft, Semgrep, Grype, Trivy) uploaded by CI pipelines."""
+    content = await report.read()
+    crit_count = 0
+    high_count = 0
+    findings_data = {}
+
+    try:
+        data = json.loads(content.decode("utf-8", errors="ignore"))
+        if isinstance(data, list):
+            crit_count = sum(1 for item in data if isinstance(item, dict) and item.get("Severity", "").upper() == "CRITICAL")
+            high_count = sum(1 for item in data if isinstance(item, dict) and item.get("Severity", "").upper() == "HIGH")
+            findings_data = {"count": len(data), "items_sample": data[:5]}
+        elif isinstance(data, dict):
+            findings_data = {"summary": "Ingested scan artifact"}
+    except Exception:
+        findings_data = {"raw_filename": report.filename}
+
+    # If build_id exists, associate with the application
+    target_app_id = "payment-gateway"
+    if build_id:
+        from models.pipeline import PipelineRun
+        p_res = await db.execute(select(PipelineRun).filter(PipelineRun.id == build_id))
+        p_run = p_res.scalar_one_or_none()
+        if p_run:
+            target_app_id = p_run.application_id
+
+    # Create scan record
+    scan = ScanResult(
+        application_id=target_app_id,
+        scan_type=tool.lower(),
+        status="failed" if crit_count > 0 else "passed",
+        findings_count=crit_count + high_count,
+        critical_count=crit_count,
+        high_count=high_count,
+        findings=findings_data,
+        started_at=datetime.utcnow(),
+        completed_at=datetime.utcnow()
+    )
+    db.add(scan)
+    await db.commit()
+    await db.refresh(scan)
+
+    return {
+        "status": "uploaded",
+        "tool": tool,
+        "build_id": build_id,
+        "scan_id": scan.id,
+        "findings": {
+            "critical": crit_count,
+            "high": high_count
+        }
+    }
+

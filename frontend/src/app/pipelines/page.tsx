@@ -18,21 +18,33 @@ export default function PipelinesPage() {
   const [targetApp, setTargetApp] = useState('payment-gateway');
   const [isTriggering, setIsTriggering] = useState(false);
 
-  const loadPipelines = async () => {
-    setLoading(true);
+  const loadPipelines = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const data = await api.getPipelines();
       setPipelines(data);
     } catch (e) {
       console.error(e);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadPipelines();
   }, []);
+
+  // Live polling when pipelines are running
+  useEffect(() => {
+    const hasRunning = pipelines.some(p => (p.status || '').toLowerCase() === 'running');
+    if (!hasRunning) return;
+
+    const interval = setInterval(() => {
+      loadPipelines(true);
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [pipelines]);
 
   const handleTriggerPipeline = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,7 +107,7 @@ export default function PipelinesPage() {
           </div>
 
           <button
-            onClick={loadPipelines}
+            onClick={() => loadPipelines()}
             className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-50"
             title="Refresh Pipelines"
           >
@@ -116,7 +128,7 @@ export default function PipelinesPage() {
       <div className="space-y-3">
         {filteredRuns.length > 0 ? (
           filteredRuns.map((run) => (
-            <PipelineStatus key={run.id} run={run as any} />
+            <PipelineStatus key={run.id} run={run as any} onRerun={() => loadPipelines(true)} />
           ))
         ) : (
           <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-400 text-xs">

@@ -21,5 +21,6 @@ class PipelineRunResponse(PipelineRunBase):
     app: Optional[str] = None
     duration: Optional[str] = "4m 15s"
     type: Optional[str] = None
+    errorSnippet: Optional[Any] = None
     
     model_config = ConfigDict(from_attributes=True)

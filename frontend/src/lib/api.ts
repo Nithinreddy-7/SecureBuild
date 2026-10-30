@@ -328,4 +328,19 @@ export const api = {
       stages: ['checkout', 'scan', 'build', 'test'],
     };
   },
+
+  async rerunPipeline(runId: string): Promise<any> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/pipelines/${runId}/rerun`, {
+        method: 'POST',
+      });
+      if (res.ok) return await res.json();
+    } catch (e) {
+      console.warn('[API] Rerun pipeline failed:', e);
+    }
+    return {
+      id: runId,
+      status: 'Running',
+    };
+  },
 };
