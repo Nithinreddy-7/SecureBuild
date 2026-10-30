@@ -1,7 +1,7 @@
 /**
- * SecureBuild API Client Layer
+ * SecureBuild 2.0 Enterprise API Client Layer
  * Full integration with FastAPI Backend (port 8000)
- * Seamless, resilient fallback to mock-data if backend is loading or offline
+ * Type-safe, token-aware, resilient fallback to mock data when offline
  */
 
 import {
@@ -15,9 +15,25 @@ import {
   mockRecentActivity,
   mockVulnerabilityTrends,
 } from './mock-data';
-import { Application, Vulnerability, DashboardStats } from './types';
+import { 
+  Application, 
+  Vulnerability, 
+  DashboardStats, 
+  IntegrationItem,
+  PolicyItem,
+  AuditLogItem,
+  AttackSurfaceData,
+  MonitoringData,
+  TeamMember
+} from './types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+
+function getAuthHeader(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  const token = localStorage.getItem('securebuild_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 async function safeFetch<T>(endpoint: string, options?: RequestInit, fallback?: T): Promise<T> {
   try {
@@ -25,14 +41,14 @@ async function safeFetch<T>(endpoint: string, options?: RequestInit, fallback?: 
       ...options,
       headers: {
         'Content-Type': 'application/json',
+        ...getAuthHeader(),
         ...(options?.headers || {}),
       },
-      // Avoid long hangs during dev
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(6000),
     });
 
     if (!res.ok) {
-      console.warn(`[API] ${endpoint} returned ${res.status}, using fallback`);
+      console.warn(`[API] ${endpoint} returned ${res.status}`);
       return fallback !== undefined ? fallback : Promise.reject(new Error(`HTTP ${res.status}`));
     }
 
@@ -48,6 +64,103 @@ async function safeFetch<T>(endpoint: string, options?: RequestInit, fallback?: 
 }
 
 export const api = {
+  // --- Authentication & Team ---
+  async login(email: string, password: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    if (!res.ok) throw new Error('Invalid credentials');
+    const data = await res.json();
+    if (typeof window !== 'undefined' && data.token) {
+      localStorage.setItem('securebuild_token', data.token);
+    }
+    return data;
+  },
+
+  async register(email: string, name: string, password: string, role = 'developer'): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, name, password, role }),
+    });
+    if (!res.ok) throw new Error('Registration failed');
+    const data = await res.json();
+    if (typeof window !== 'undefined' && data.token) {
+      localStorage.setItem('securebuild_token', data.token);
+    }
+    return data;
+  },
+
+  async getMe(): Promise<any> {
+    return safeFetch<any>('/auth/me', { method: 'GET' }, {
+      id: 'usr_01j7sb89',
+      name: 'Alex Rivera',
+      email: 'alex.rivera@securebuild.io',
+      role: 'owner',
+      organization: 'Acme Global Infrastructure',
+      avatar: 'AR',
+      two_factor_enabled: true
+    });
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await fetch(`${API_BASE_URL}/auth/logout`, {
+        method: 'POST',
+        headers: { ...getAuthHeader() }
+      });
+    } catch {}
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('securebuild_token');
+    }
+  },
+
+  async getTeamMembers(): Promise<TeamMember[]> {
+    return safeFetch<TeamMember[]>('/auth/team', { method: 'GET' }, [
+      { id: '1', name: 'Alex Rivera', email: 'alex.rivera@securebuild.io', role: 'owner', organization: 'Acme Global Infrastructure', avatar: 'AR', two_factor_enabled: true, created_at: new Date().toISOString() },
+      { id: '2', name: 'Sarah Chen', email: 'sarah.chen@securebuild.io', role: 'admin', organization: 'Acme Global Infrastructure', avatar: 'SC', two_factor_enabled: true, created_at: new Date().toISOString() },
+      { id: '3', name: 'Marcus Vance', email: 'marcus.vance@securebuild.io', role: 'security_engineer', organization: 'Acme Global Infrastructure', avatar: 'MV', two_factor_enabled: true, created_at: new Date().toISOString() },
+      { id: '4', name: 'Elena Rostova', email: 'elena.rostova@securebuild.io', role: 'developer', organization: 'Acme Global Infrastructure', avatar: 'ER', two_factor_enabled: false, created_at: new Date().toISOString() },
+    ]);
+  },
+
+  async inviteMember(data: { name: string; email: string; role: string }): Promise<any> {
+    return this.inviteTeamMember(data.name, data.email, data.role);
+  },
+
+  async removeMember(id: string): Promise<any> {
+    return this.removeTeamMember(id);
+  },
+
+  async inviteTeamMember(name: string, email: string, role: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/auth/team/invite`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify({ name, email, role }),
+    });
+    if (!res.ok) throw new Error('Invite failed');
+    return await res.json();
+  },
+
+  async removeTeamMember(id: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/auth/team/${id}`, {
+      method: 'DELETE',
+      headers: { ...getAuthHeader() },
+    });
+    return await res.json();
+  },
+
+  async updateMemberRole(id: string, role: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/auth/team/${id}/role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify({ role }),
+    });
+    return await res.json();
+  },
+
   // --- Dashboard ---
   async getDashboardOverview(): Promise<DashboardStats> {
     return safeFetch<DashboardStats>(
@@ -105,47 +218,39 @@ export const api = {
     );
   },
 
-  async createApplication(data: {
+  async createApplication(appData: {
     name: string;
     repository_url: string;
     environment: string;
     language: string;
-    framework?: string;
     description?: string;
   }): Promise<Application> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/applications/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (res.ok) {
-        return await res.json();
-      }
-    } catch (e) {
-      console.warn('[API] Create app failed:', e);
-    }
-    // Optimistic fallback
-    const newApp: Application = {
-      id: `app-${Date.now()}`,
-      name: data.name,
-      environment: data.environment,
-      language: data.language,
-      riskScore: 35,
-      lastScanDate: new Date().toISOString(),
-      cloudProvider: 'AWS',
-      compliance: ['SOC 2', 'ISO 27001'],
-      vulnCount: { critical: 0, high: 1, medium: 3, low: 2 },
-    };
-    return newApp;
+    const res = await fetch(`${API_BASE_URL}/applications/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(appData),
+    });
+    if (!res.ok) throw new Error('Create application failed');
+    return await res.json();
+  },
+
+  async updateApplication(id: string, appData: any): Promise<Application> {
+    const res = await fetch(`${API_BASE_URL}/applications/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(appData),
+    });
+    if (!res.ok) throw new Error('Update application failed');
+    return await res.json();
   },
 
   async deleteApplication(id: string): Promise<{ success: boolean }> {
     try {
       const res = await fetch(`${API_BASE_URL}/applications/${id}`, {
         method: 'DELETE',
+        headers: { ...getAuthHeader() }
       });
-      if (res.ok) return { success: true };
+      if (res.ok) return await res.json();
     } catch (e) {
       console.warn('[API] Delete app failed:', e);
     }
@@ -184,6 +289,7 @@ export const api = {
     try {
       const res = await fetch(`${API_BASE_URL}/vulnerabilities/${id}/status?status=${status}`, {
         method: 'PATCH',
+        headers: { ...getAuthHeader() }
       });
       if (res.ok) return await res.json();
     } catch (e) {
@@ -202,37 +308,20 @@ export const api = {
   },
 
   async triggerScan(appId: string): Promise<any> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/scans/trigger/${appId}`, {
-        method: 'POST',
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.warn('[API] Trigger scan failed:', e);
-    }
-    return [
-      {
-        id: `scan-${Date.now()}`,
-        application_id: appId,
-        scan_type: 'dependency',
-        status: 'Passed',
-        critical_count: 0,
-        high_count: 0,
-        findings: { critical: 0, high: 0 },
-        started_at: new Date().toISOString(),
-      },
-    ];
+    const res = await fetch(`${API_BASE_URL}/scans/trigger/${appId}`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    if (res.ok) return await res.json();
+    throw new Error('Trigger scan failed');
   },
 
   async triggerAllScans(): Promise<any> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/scans/trigger-all`, {
-        method: 'POST',
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.warn('[API] Trigger all scans failed:', e);
-    }
+    const res = await fetch(`${API_BASE_URL}/scans/trigger-all`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    if (res.ok) return await res.json();
     return mockScanResults;
   },
 
@@ -277,26 +366,20 @@ export const api = {
   },
 
   async approveRemediation(id: string): Promise<{ message: string; status: string }> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/remediation/${id}/approve`, {
-        method: 'POST',
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.warn('[API] Approve remediation failed:', e);
-    }
+    const res = await fetch(`${API_BASE_URL}/remediation/${id}/approve`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    if (res.ok) return await res.json();
     return { message: 'Remediation approved and pipeline triggered', status: 'Validated' };
   },
 
   async rejectRemediation(id: string): Promise<{ message: string; status: string }> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/remediation/${id}/reject`, {
-        method: 'POST',
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.warn('[API] Reject remediation failed:', e);
-    }
+    const res = await fetch(`${API_BASE_URL}/remediation/${id}/reject`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    if (res.ok) return await res.json();
     return { message: 'Remediation rejected', status: 'Rejected' };
   },
 
@@ -310,37 +393,133 @@ export const api = {
   },
 
   async triggerPipeline(appId: string): Promise<any> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/pipelines/trigger/${appId}`, {
-        method: 'POST',
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.warn('[API] Trigger pipeline failed:', e);
-    }
-    return {
-      id: `pl-${Date.now()}`,
-      app: appId,
-      type: 'GitLab',
-      trigger: 'Manual Trigger (Dashboard)',
-      status: 'Running',
-      duration: '0m 05s',
-      stages: ['checkout', 'scan', 'build', 'test'],
-    };
+    const res = await fetch(`${API_BASE_URL}/pipelines/trigger/${appId}`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    if (res.ok) return await res.json();
+    throw new Error('Trigger pipeline failed');
   },
 
   async rerunPipeline(runId: string): Promise<any> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/pipelines/${runId}/rerun`, {
-        method: 'POST',
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.warn('[API] Rerun pipeline failed:', e);
-    }
-    return {
-      id: runId,
-      status: 'Running',
-    };
+    const res = await fetch(`${API_BASE_URL}/pipelines/${runId}/rerun`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    if (res.ok) return await res.json();
+    throw new Error('Rerun pipeline failed');
   },
+
+  // --- Policies & Gates ---
+  async getPolicies(): Promise<PolicyItem[]> {
+    return safeFetch<PolicyItem[]>('/policies/', { method: 'GET' }, []);
+  },
+
+  async togglePolicy(ruleId: string): Promise<PolicyItem> {
+    const res = await fetch(`${API_BASE_URL}/policies/${ruleId}/toggle`, {
+      method: 'PATCH',
+      headers: { ...getAuthHeader() }
+    });
+    if (!res.ok) throw new Error('Toggle policy failed');
+    return await res.json();
+  },
+
+  async getRawRego(): Promise<{ content: string; path: string }> {
+    return safeFetch<{ content: string; path: string }>('/policies/rego', { method: 'GET' }, {
+      content: '# Rego policy definition',
+      path: 'policies/security-gates.rego'
+    });
+  },
+
+  async getRegoPolicy(): Promise<{ content: string; path: string }> {
+    return this.getRawRego();
+  },
+
+  async evaluateGateRaw(payload: any): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/gates/policy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  },
+
+  async evaluateGate(appId: string, buildId?: string): Promise<any> {
+    let url = `/gates/evaluate?format=json&application_id=${encodeURIComponent(appId)}`;
+    if (buildId) url += `&build_id=${encodeURIComponent(buildId)}`;
+    return safeFetch<any>(url, { method: 'GET' }, {
+      gate_status: 'FAIL',
+      allowed: false,
+      violations: ['Evaluation service offline']
+    });
+  },
+
+  // --- Attack Surface ---
+  async getAttackSurface(): Promise<AttackSurfaceData> {
+    return safeFetch<AttackSurfaceData>('/attack-surface/', { method: 'GET' }, {
+      summary: { total_assets: 0, tier1_critical_assets: 0, total_endpoints: 0, public_facing: 0, internal_mesh: 0 },
+      assets: []
+    });
+  },
+
+  // --- Monitoring ---
+  async getMonitoringStatus(): Promise<MonitoringData> {
+    return safeFetch<MonitoringData>('/monitoring/status', { method: 'GET' }, {
+      engine_status: 'Healthy',
+      last_scan_completed_at: new Date().toISOString(),
+      next_scheduled_run: new Date().toISOString(),
+      monitoring_frequency: 'Every 6 Hours',
+      advisory_feeds: [],
+      applications_requiring_rescan: [],
+      recent_advisories: [],
+      metrics: { monitored_apps_count: 0, pending_rescan_count: 0, drift_alerts_24h: 0, blocked_deployments_24h: 0 }
+    });
+  },
+
+  async syncAdvisories(): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/monitoring/sync-advisories`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    return await res.json();
+  },
+
+  // --- Integrations ---
+  async getIntegrations(): Promise<IntegrationItem[]> {
+    return safeFetch<IntegrationItem[]>('/integrations/', { method: 'GET' }, []);
+  },
+
+  async testIntegration(name: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/integrations/${name}/test`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    return await res.json();
+  },
+
+  async configureIntegration(name: string, payload: any): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/integrations/${name}/configure`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  },
+
+  async disconnectIntegration(name: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/integrations/${name}/disconnect`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() }
+    });
+    return await res.json();
+  },
+
+  // --- Audit Logs ---
+  async getAuditLogs(filterAction?: string): Promise<AuditLogItem[]> {
+    let url = '/audit/';
+    if (filterAction && filterAction !== 'ALL') {
+      url += `?action=${encodeURIComponent(filterAction)}`;
+    }
+    return safeFetch<AuditLogItem[]>(url, { method: 'GET' }, []);
+  }
 };

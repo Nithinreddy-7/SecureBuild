@@ -1,0 +1,103 @@
+import os
+import hmac
+import hashlib
+import base64
+import json
+import time
+from typing import Optional, Dict, Any
+from fastapi import HTTPException, Security, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+
+from database import get_db
+from models.user import User
+
+SECRET_KEY = os.getenv("SECRET_KEY", "securebuild-super-secret-key-entropy-9941a87b")
+TOKEN_EXPIRY_SECONDS = 86400 * 7 # 7 days
+
+security_bearer = HTTPBearer(auto_error=False)
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    iterations = 100_000
+    key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return f"pbkdf2_sha256${iterations}${salt.hex()}${key.hex()}"
+
+def verify_password(password: str, hashed: str) -> bool:
+    try:
+        parts = hashed.split("$")
+        if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+            return False
+        iterations = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected_key = bytes.fromhex(parts[3])
+        key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+        return hmac.compare_digest(key, expected_key)
+    except Exception:
+        return False
+
+def _b64encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode("utf-8").rstrip("=")
+
+def _b64decode(s: str) -> bytes:
+    padding = "=" * ((4 - len(s) % 4) % 4)
+    return base64.urlsafe_b64decode(s + padding)
+
+def create_access_token(data: Dict[str, Any], expires_in: int = TOKEN_EXPIRY_SECONDS) -> str:
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = data.copy()
+    payload["exp"] = int(time.time()) + expires_in
+    payload["iat"] = int(time.time())
+
+    h_bytes = _b64encode(json.dumps(header).encode("utf-8"))
+    p_bytes = _b64encode(json.dumps(payload).encode("utf-8"))
+    sig_input = f"{h_bytes}.{p_bytes}".encode("utf-8")
+    sig = _b64encode(hmac.new(SECRET_KEY.encode("utf-8"), sig_input, hashlib.sha256).digest())
+    return f"{h_bytes}.{p_bytes}.{sig}"
+
+def verify_access_token(token: str) -> Optional[Dict[str, Any]]:
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        h_bytes, p_bytes, sig = parts
+        sig_input = f"{h_bytes}.{p_bytes}".encode("utf-8")
+        expected_sig = _b64encode(hmac.new(SECRET_KEY.encode("utf-8"), sig_input, hashlib.sha256).digest())
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        payload = json.loads(_b64decode(p_bytes).decode("utf-8"))
+        if payload.get("exp", 0) < time.time():
+            return None
+        return payload
+    except Exception:
+        return None
+
+async def get_optional_user(
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+    db: AsyncSession = Depends(get_db)
+) -> Optional[User]:
+    if not auth or not auth.credentials:
+        return None
+    payload = verify_access_token(auth.credentials)
+    if not payload or "sub" not in payload:
+        return None
+    user_id = payload["sub"]
+    result = await db.execute(select(User).filter(User.id == user_id))
+    return result.scalar_one_or_none()
+
+async def get_current_user(
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+    db: AsyncSession = Depends(get_db)
+) -> User:
+    user = await get_optional_user(auth, db)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required or token expired")
+    return user
+
+def require_roles(*roles: str):
+    async def role_checker(user: User = Depends(get_current_user)) -> User:
+        if user.role not in roles and "owner" not in roles and user.role != "owner":
+            raise HTTPException(status_code=403, detail=f"Operation requires one of roles: {', '.join(roles)}")
+        return user
+    return role_checker

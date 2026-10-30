@@ -14,7 +14,11 @@ export type BadgeVariant =
   | 'prod'
   | 'staging'
   | 'dev'
-  | 'kev';
+  | 'kev'
+  | 'warning'
+  | 'outline'
+  | 'mint'
+  | 'cyan';
 
 interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
@@ -88,6 +92,22 @@ export function Badge({
     kev: {
       base: "bg-rose-600 text-white border border-rose-500 shadow-xs font-mono font-bold tracking-wider",
       dotColor: "bg-white animate-ping"
+    },
+    warning: {
+      base: "bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20 font-semibold",
+      dotColor: "bg-amber-500"
+    },
+    outline: {
+      base: "bg-transparent text-slate-700 border border-slate-300 dark:text-slate-300 dark:border-slate-700 font-medium",
+      dotColor: "bg-slate-400"
+    },
+    mint: {
+      base: "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20 font-semibold",
+      dotColor: "bg-emerald-500"
+    },
+    cyan: {
+      base: "bg-cyan-50 text-cyan-700 border border-cyan-200 dark:bg-cyan-500/10 dark:text-cyan-400 dark:border-cyan-500/20 font-semibold",
+      dotColor: "bg-cyan-500"
     }
   };
 

@@ -6,11 +6,31 @@
   :root {
     --background: #f8fafc;
     --foreground: #0f172a;
+    --card: #ffffff;
+    --card-foreground: #0f172a;
+    --border: #e2e8f0;
+    --muted: #64748b;
+    --sidebar: #0b1120;
+    --sidebar-text: #94a3b8;
+    --sidebar-active: #10b981;
+    --accent: #10b981;
   }
 
   .dark {
-    --background: #0b0f19;
+    --background: #080c14;
     --foreground: #f8fafc;
+    --card: #0f1626;
+    --card-foreground: #f8fafc;
+    --border: #1e2b49;
+    --muted: #94a3b8;
+    --sidebar: #070a11;
+    --sidebar-text: #94a3b8;
+    --sidebar-active: #10b981;
+    --accent: #10b981;
+  }
+
+  * {
+    border-color: var(--border);
   }
 
   body {
@@ -19,13 +39,13 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    text-rendering: optimizeLegibility;
   }
 
-  /* Custom subtle scrollbar for enterprise density */
+  /* Custom enterprise compact scrollbar */
   ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
@@ -46,39 +66,52 @@
   }
 }
 
-/* User-requested AppSec Theme Primitives */
 @layer components {
-  .dashboard-card {
-    @apply bg-white dark:bg-slate-900/90 
-           border border-slate-200 dark:border-slate-800 
-           text-slate-900 dark:text-slate-100 
-           shadow-sm backdrop-blur-md;
+  /* 120Hz-friendly interactive micro-interactions */
+  .interactive-card {
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), 
+                box-shadow 0.16s cubic-bezier(0.16, 1, 0.3, 1), 
+                border-color 0.16s ease;
+    will-change: transform;
+  }
+  .interactive-card:hover {
+    transform: translateY(-1px);
   }
 
-  .stat-metric-value {
-    @apply text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight font-mono;
+  .glass-panel {
+    background-color: rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(8px);
   }
-
-  .subtext-muted {
-    @apply text-xs text-slate-500 dark:text-slate-400 font-medium;
+  .dark .glass-panel {
+    background-color: rgba(15, 22, 38, 0.85);
+    backdrop-filter: blur(8px);
   }
 }
 
-/* Animations */
+/* Animations optimized for 60/120Hz */
 @keyframes fadeIn {
-  from { opacity: 0; transform: scale(0.98); }
+  from { opacity: 0; transform: scale(0.99); }
   to { opacity: 1; transform: scale(1); }
 }
 
 @keyframes slideDown {
-  from { opacity: 0; transform: translateY(-8px); }
+  from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fadeIn {
-  animation: fadeIn 0.15s ease-out forwards;
+  animation: fadeIn 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-slideDown {
-  animation: slideDown 0.15s ease-out forwards;
+  animation: slideDown 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
