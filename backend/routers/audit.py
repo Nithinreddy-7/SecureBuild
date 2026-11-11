@@ -46,12 +46,12 @@ async def list_audit_logs(
     # If no logs exist yet, seed a realistic initial history
     if not logs and skip == 0:
         seed_logs = [
-            AuditLog(actor_email="alex.rivera@securebuild.io", actor_name="Alex Rivera", action="GATE_EVALUATION", resource_type="pipeline", resource_id="pipe_7701", details={"gate": "OPA-Gate-01", "decision": "FAIL", "reason": "CVE-2024-1597 Critical"}, status="BLOCKED"),
+            AuditLog(actor_email="secops@securebuild.io", actor_name="SecOps Lead", action="GATE_EVALUATION", resource_type="pipeline", resource_id="pipe_7701", details={"gate": "OPA-Gate-01", "decision": "FAIL", "reason": "CVE-2024-1597 Critical"}, status="BLOCKED"),
             AuditLog(actor_email="sarah.chen@securebuild.io", actor_name="Sarah Chen", action="REMEDIATION_APPROVED", resource_type="vulnerability", resource_id="CVE-2024-1597", details={"app": "payment-gateway", "target_version": "14.5"}, status="SUCCESS"),
-            AuditLog(actor_email="alex.rivera@securebuild.io", actor_name="Alex Rivera", action="SCAN_TRIGGERED", resource_type="application", resource_id="inventory-service", details={"tools": ["gitleaks", "grype", "semgrep"]}, status="SUCCESS"),
+            AuditLog(actor_email="secops@securebuild.io", actor_name="SecOps Lead", action="SCAN_TRIGGERED", resource_type="application", resource_id="inventory-service", details={"tools": ["gitleaks", "grype", "semgrep"]}, status="SUCCESS"),
             AuditLog(actor_email="marcus.vance@securebuild.io", actor_name="Marcus Vance", action="POLICY_UPDATE", resource_type="policy", resource_id="deny_critical_vulnerabilities", details={"enforced": True, "threshold": 0}, status="SUCCESS"),
             AuditLog(actor_email="system@securebuild.io", actor_name="System Daemon", action="ADVISORY_FEED_SYNC", resource_type="threat_intelligence", resource_id="osv_nvd", details={"synced_records": 1240}, status="SUCCESS"),
-            AuditLog(actor_email="alex.rivera@securebuild.io", actor_name="Alex Rivera", action="AUTH_LOGIN", resource_type="user", resource_id="usr_01j7sb89", details={"method": "SAML_SSO"}, status="SUCCESS"),
+            AuditLog(actor_email="secops@securebuild.io", actor_name="SecOps Lead", action="AUTH_LOGIN", resource_type="user", resource_id="usr_01j7sb89", details={"method": "OIDC_SSO"}, status="SUCCESS"),
         ]
         db.add_all(seed_logs)
         await db.commit()

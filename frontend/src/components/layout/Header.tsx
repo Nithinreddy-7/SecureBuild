@@ -246,7 +246,7 @@ export function Header() {
             className="flex items-center gap-2 p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors"
           >
             <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-2xs">
-              {user?.avatar || 'AR'}
+              {user?.avatar || (user?.name ? user.name.slice(0, 2).toUpperCase() : 'US')}
             </div>
             <ChevronDown className="w-3 h-3 text-slate-400 hidden sm:block" />
           </button>
@@ -254,8 +254,8 @@ export function Header() {
           {userMenuOpen && (
             <div className="absolute right-0 top-11 z-40 w-56 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl p-1.5 animate-slideDown">
               <div className="p-2 border-b border-slate-100 dark:border-slate-800 mb-1">
-                <div className="font-semibold text-xs text-slate-900 dark:text-white">{user?.name || 'Alex Rivera'}</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user?.email || 'alex.rivera@securebuild.io'}</div>
+                <div className="font-semibold text-xs text-slate-900 dark:text-white">{user?.name || 'Security Practitioner'}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user?.email || 'security@securebuild.io'}</div>
                 <div className="mt-1.5">
                   <span className="text-[10px] font-mono px-1.5 py-0.2 rounded font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 capitalize">
                     {user?.role || 'owner'}

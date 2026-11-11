@@ -247,7 +247,7 @@ async def configure_integration(name: str, payload: IntegrationConfigPayload, db
         rec.error_message = None
 
     await db.commit()
-    await record_audit_log(db, "INTEGRATION_CONFIGURED", "integration", actor_email="alex.rivera@securebuild.io", resource_id=name)
+    await record_audit_log(db, "INTEGRATION_CONFIGURED", "integration", actor_email="admin@securebuild.io", resource_id=name)
     return {"message": f"Integration {name} configured successfully", "status": "connected"}
 
 @router.post("/{name}/disconnect")
@@ -258,5 +258,5 @@ async def disconnect_integration(name: str, db: AsyncSession = Depends(get_db)):
         rec.status = "not_configured"
         rec.config = None
         await db.commit()
-    await record_audit_log(db, "INTEGRATION_DISCONNECTED", "integration", actor_email="alex.rivera@securebuild.io", resource_id=name)
+    await record_audit_log(db, "INTEGRATION_DISCONNECTED", "integration", actor_email="admin@securebuild.io", resource_id=name)
     return {"message": f"Integration {name} disconnected", "status": "not_configured"}

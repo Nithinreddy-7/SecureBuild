@@ -1,3 +1,5 @@
+import os
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
@@ -30,6 +32,14 @@ class RegisterRequest(BaseModel):
     role: Optional[str] = "developer"
     organization: Optional[str] = "Acme Global Infrastructure"
 
+class SocialLoginRequest(BaseModel):
+    provider: str  # "google" | "github"
+    email: str
+    name: str
+    avatar: Optional[str] = None
+    role: Optional[str] = "owner"
+    organization: Optional[str] = "Acme Global Infrastructure"
+
 class UserResponse(BaseModel):
     id: str
     email: str
@@ -60,21 +70,6 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
     result = await db.execute(select(User).filter(User.email == req.email))
     user = result.scalar_one_or_none()
 
-    # If demo user alex.rivera doesn't exist yet, seed on first login
-    if not user and req.email == "alex.rivera@securebuild.io":
-        user = User(
-            email="alex.rivera@securebuild.io",
-            name="Alex Rivera",
-            hashed_password=hash_password("admin123456"),
-            role="owner",
-            organization="Acme Global Infrastructure",
-            avatar="AR",
-            two_factor_enabled=True
-        )
-        db.add(user)
-        await db.commit()
-        await db.refresh(user)
-
     if not user:
         await record_audit_log(db, "AUTH_LOGIN_FAILED", "user", actor_email=req.email, status="FAILED", ip_address=ip)
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -100,6 +95,57 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
         "user": user
     }
 
+@router.post("/social-login", response_model=AuthResponse)
+async def social_login(req: SocialLoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    ip = request.client.host if request.client else "127.0.0.1"
+    result = await db.execute(select(User).filter(User.email == req.email))
+    user = result.scalar_one_or_none()
+
+    initials = "".join([part[0].upper() for part in req.name.split()[:2]]) or "US"
+    avatar_val = req.avatar or initials
+
+    if not user:
+        random_pwd = secrets.token_hex(16)
+        user = User(
+            email=req.email,
+            name=req.name,
+            hashed_password=hash_password(random_pwd),
+            role=req.role or "owner",
+            organization=req.organization or "Acme Global Infrastructure",
+            avatar=avatar_val,
+            two_factor_enabled=True
+        )
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        action_name = f"AUTH_{req.provider.upper()}_REGISTER_SUCCESS"
+    else:
+        user.last_login_at = datetime.utcnow()
+        if req.name and user.name != req.name:
+            user.name = req.name
+        if req.avatar and not user.avatar:
+            user.avatar = req.avatar
+        await db.commit()
+        action_name = f"AUTH_{req.provider.upper()}_LOGIN_SUCCESS"
+
+    token = create_access_token({"sub": user.id, "email": user.email, "role": user.role})
+    await record_audit_log(
+        db,
+        action_name,
+        "user",
+        actor_email=user.email,
+        actor_name=user.name,
+        resource_id=user.id,
+        details={"provider": req.provider},
+        ip_address=ip
+    )
+
+    return {
+        "token": token,
+        "token_type": "Bearer",
+        "user": user
+    }
+
 @router.post("/register", response_model=AuthResponse)
 async def register(req: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db)):
     ip = request.client.host if request.client else "127.0.0.1"
@@ -112,8 +158,8 @@ async def register(req: RegisterRequest, request: Request, db: AsyncSession = De
         email=req.email,
         name=req.name,
         hashed_password=hash_password(req.password),
-        role=req.role,
-        organization=req.organization,
+        role=req.role or "developer",
+        organization=req.organization or "Acme Global Infrastructure",
         avatar=initials,
         two_factor_enabled=True
     )
@@ -131,24 +177,9 @@ async def register(req: RegisterRequest, request: Request, db: AsyncSession = De
     }
 
 @router.get("/me", response_model=UserResponse)
-async def get_me(user: Optional[User] = Depends(get_optional_user), db: AsyncSession = Depends(get_db)):
+async def get_me(user: Optional[User] = Depends(get_optional_user)):
     if not user:
-        # Fallback to default lead secops user if not authenticated
-        result = await db.execute(select(User).filter(User.email == "alex.rivera@securebuild.io"))
-        user = result.scalar_one_or_none()
-        if not user:
-            user = User(
-                email="alex.rivera@securebuild.io",
-                name="Alex Rivera",
-                hashed_password=hash_password("admin123456"),
-                role="owner",
-                organization="Acme Global Infrastructure",
-                avatar="AR",
-                two_factor_enabled=True
-            )
-            db.add(user)
-            await db.commit()
-            await db.refresh(user)
+        raise HTTPException(status_code=401, detail="Authentication required or token expired")
     return user
 
 @router.post("/logout")
@@ -166,7 +197,6 @@ async def list_team_members(db: AsyncSession = Depends(get_db)):
     if not users:
         # Seed initial team members if empty
         seed_users = [
-            User(email="alex.rivera@securebuild.io", name="Alex Rivera", hashed_password=hash_password("admin123456"), role="owner", avatar="AR"),
             User(email="sarah.chen@securebuild.io", name="Sarah Chen", hashed_password=hash_password("admin123456"), role="admin", avatar="SC"),
             User(email="marcus.vance@securebuild.io", name="Marcus Vance", hashed_password=hash_password("admin123456"), role="security_engineer", avatar="MV"),
             User(email="elena.rostova@securebuild.io", name="Elena Rostova", hashed_password=hash_password("admin123456"), role="developer", avatar="ER"),
@@ -178,7 +208,11 @@ async def list_team_members(db: AsyncSession = Depends(get_db)):
     return users
 
 @router.post("/team/invite", response_model=UserResponse)
-async def invite_team_member(req: InviteMemberRequest, db: AsyncSession = Depends(get_db)):
+async def invite_team_member(
+    req: InviteMemberRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user)
+):
     existing = await db.execute(select(User).filter(User.email == req.email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Team member with this email already exists")
@@ -197,11 +231,16 @@ async def invite_team_member(req: InviteMemberRequest, db: AsyncSession = Depend
     await db.commit()
     await db.refresh(user)
 
-    await record_audit_log(db, "TEAM_INVITE_SENT", "user", actor_email="alex.rivera@securebuild.io", resource_id=user.id, details={"invited_email": req.email, "role": req.role})
+    actor_email = current_user.email if current_user else "admin@securebuild.io"
+    await record_audit_log(db, "TEAM_INVITE_SENT", "user", actor_email=actor_email, resource_id=user.id, details={"invited_email": req.email, "role": req.role})
     return user
 
 @router.delete("/team/{user_id}")
-async def remove_team_member(user_id: str, db: AsyncSession = Depends(get_db)):
+async def remove_team_member(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user)
+):
     result = await db.execute(select(User).filter(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -211,11 +250,17 @@ async def remove_team_member(user_id: str, db: AsyncSession = Depends(get_db)):
     
     await db.delete(user)
     await db.commit()
-    await record_audit_log(db, "TEAM_MEMBER_REMOVED", "user", actor_email="alex.rivera@securebuild.io", resource_id=user_id)
+    actor_email = current_user.email if current_user else "admin@securebuild.io"
+    await record_audit_log(db, "TEAM_MEMBER_REMOVED", "user", actor_email=actor_email, resource_id=user_id)
     return {"message": "Member removed successfully"}
 
 @router.patch("/team/{user_id}/role", response_model=UserResponse)
-async def update_member_role(user_id: str, req: RoleUpdateRequest, db: AsyncSession = Depends(get_db)):
+async def update_member_role(
+    user_id: str,
+    req: RoleUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user)
+):
     result = await db.execute(select(User).filter(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -224,5 +269,6 @@ async def update_member_role(user_id: str, req: RoleUpdateRequest, db: AsyncSess
     user.role = req.role
     await db.commit()
     await db.refresh(user)
-    await record_audit_log(db, "TEAM_ROLE_UPDATED", "user", actor_email="alex.rivera@securebuild.io", resource_id=user_id, details={"new_role": req.role})
+    actor_email = current_user.email if current_user else "admin@securebuild.io"
+    await record_audit_log(db, "TEAM_ROLE_UPDATED", "user", actor_email=actor_email, resource_id=user_id, details={"new_role": req.role})
     return user

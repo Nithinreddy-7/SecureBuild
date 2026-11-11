@@ -15,7 +15,7 @@ class User(Base):
     hashed_password = Column(String(255), nullable=False)
     role = Column(String(50), default="security_engineer") # owner, admin, security_engineer, developer, viewer
     organization = Column(String(255), default="Acme Global Infrastructure")
-    avatar = Column(String(50), default="AR")
+    avatar = Column(String(50), default="US")
     two_factor_enabled = Column(Boolean, default=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)

@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { 
   ShieldCheck, 
   LayoutDashboard, 
@@ -26,7 +26,8 @@ import {
   Building2,
   Check,
   Sparkles,
-  ExternalLink
+  ExternalLink,
+  LogOut
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useApp } from '@/context/AppContext';
@@ -92,8 +93,9 @@ const WORKSPACES = [
 ];
 
 export function Sidebar() {
+  const router = useRouter();
   const pathname = usePathname();
-  const { sidebarCollapsed, toggleSidebar, activeWorkspace, setActiveWorkspace } = useApp();
+  const { sidebarCollapsed, toggleSidebar, activeWorkspace, setActiveWorkspace, user, logout } = useApp();
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
 
   return (
@@ -246,6 +248,52 @@ export function Sidebar() {
           </div>
         ))}
       </nav>
+
+      {/* Dynamic Authenticated User Profile */}
+      <div className="p-2 border-t border-[#162032]">
+        {!sidebarCollapsed ? (
+          <div className="p-2 rounded-lg bg-slate-900/60 border border-slate-800/80 flex items-center justify-between gap-2 group">
+            <Link href="/settings" className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90 transition-opacity">
+              <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
+                {user?.avatar || (user?.name ? user.name.slice(0, 2).toUpperCase() : 'US')}
+              </div>
+              <div className="truncate">
+                <div className="text-xs font-semibold text-white truncate leading-tight">
+                  {user?.name || 'Security Practitioner'}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono truncate">
+                  {user?.email || 'security@securebuild.io'}
+                </div>
+                <div className="mt-0.5">
+                  <span className="text-[9px] font-mono px-1 py-0.2 rounded font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 capitalize">
+                    {user?.role || 'owner'}
+                  </span>
+                </div>
+              </div>
+            </Link>
+            <button
+              onClick={() => {
+                logout();
+                router.push('/login');
+              }}
+              className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors shrink-0"
+              title="Sign Out"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center py-1">
+            <Link
+              href="/settings"
+              title={`${user?.name || 'User'} (${user?.role || 'owner'})`}
+              className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-xs hover:ring-2 hover:ring-emerald-400 transition-all"
+            >
+              {user?.avatar || (user?.name ? user.name.slice(0, 2).toUpperCase() : 'US')}
+            </Link>
+          </div>
+        )}
+      </div>
 
       {/* Footer / Expand Toggle when Collapsed */}
       <div className="p-2 border-t border-[#162032] flex items-center justify-between">

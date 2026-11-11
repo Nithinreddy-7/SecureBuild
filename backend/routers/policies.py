@@ -126,7 +126,7 @@ async def toggle_policy(rule_id: str, db: AsyncSession = Depends(get_db)):
         db,
         "POLICY_TOGGLED",
         "policy",
-        actor_email="alex.rivera@securebuild.io",
+        actor_email="admin@securebuild.io",
         resource_id=rule.rule_id,
         details={"rule_name": rule.name, "enforced": rule.enforced}
     )

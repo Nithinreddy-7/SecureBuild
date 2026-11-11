@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { CheckCircle2, AlertCircle, Info, AlertTriangle, X } from 'lucide-react';
 import { api } from '@/lib/api';
 
@@ -41,7 +41,10 @@ interface AppContextType {
   setTheme: (theme: Theme) => void;
   user: UserProfile | null;
   isAuthenticated: boolean;
+  isAuthLoading: boolean;
   login: (email: string, password?: string) => Promise<void>;
+  socialLogin: (provider: 'google' | 'github', email: string, name: string, avatar?: string) => Promise<void>;
+  register: (email: string, name: string, password: string, role?: string) => Promise<void>;
   logout: () => void;
   updateUser: (data: Partial<UserProfile>) => void;
   isCommandPaletteOpen: boolean;
@@ -56,17 +59,6 @@ interface AppContextType {
   dismissNotification: (id: string) => void;
   showToast: (message: string, type?: ToastType) => void;
 }
-
-const defaultUser: UserProfile = {
-  id: 'usr_01j7sb89',
-  name: 'Alex Rivera',
-  email: 'alex.rivera@securebuild.io',
-  role: 'owner',
-  organization: 'Acme Global Infrastructure',
-  avatar: 'AR',
-  twoFactorEnabled: true,
-  apiKeyCount: 3,
-};
 
 const initialNotifications: AppNotification[] = [
   {
@@ -102,16 +94,28 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('dark');
-  const [user, setUser] = useState<UserProfile | null>(defaultUser);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeWorkspace, setActiveWorkspace] = useState('Acme Production (AWS US-East)');
   const [notifications, setNotifications] = useState<AppNotification[]>(initialNotifications);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  // Initialize theme and restore user profile from backend or local token
+  const applyTheme = useCallback((t: Theme) => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    if (t === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, []);
+
+  // Initialize theme and restore user profile from local token or backend
   useEffect(() => {
+    // 1. Theme restoration
     const savedTheme = localStorage.getItem('securebuild_theme') as Theme | null;
     if (savedTheme === 'dark' || savedTheme === 'light') {
       setThemeState(savedTheme);
@@ -120,44 +124,89 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setThemeState('dark');
       applyTheme('dark');
     } else {
-      setThemeState('dark'); // Default to enterprise dark mode
+      setThemeState('dark');
       applyTheme('dark');
     }
 
+    // 2. Sidebar restoration
     const savedSidebar = localStorage.getItem('securebuild_sidebar_collapsed');
     if (savedSidebar === 'true') {
       setSidebarCollapsed(true);
     }
 
-    // Try fetching authentic profile from API
-    api.getMe()
-      .then(profile => {
-        if (profile && profile.email) {
-          setUser({
-            id: profile.id,
-            name: profile.name,
-            email: profile.email,
-            role: profile.role,
-            organization: profile.organization || 'Acme Global Infrastructure',
-            avatar: profile.avatar || 'AR',
-            twoFactorEnabled: profile.two_factor_enabled ?? true,
-          });
-          setIsAuthenticated(true);
-        }
-      })
-      .catch(() => {
-        // Keep default user in offline mode
-      });
-  }, []);
+    // 3. User session restoration
+    const token = localStorage.getItem('securebuild_token');
+    const cachedUser = localStorage.getItem('securebuild_user');
 
-  const applyTheme = (t: Theme) => {
-    const root = document.documentElement;
-    if (t === 'dark') {
-      root.classList.add('dark');
+    if (token && cachedUser) {
+      try {
+        const parsed = JSON.parse(cachedUser);
+        if (parsed && parsed.email) {
+          setUser(parsed);
+          setIsAuthenticated(true);
+          // Set loading to false immediately so authenticated views render with zero delay
+          setIsAuthLoading(false);
+        }
+      } catch {
+        // Corrupted cache
+      }
+
+      // Verify token with backend asynchronously in background
+      api.getMe()
+        .then(profile => {
+          if (profile && profile.email) {
+            const syncedUser: UserProfile = {
+              id: profile.id,
+              name: profile.name,
+              email: profile.email,
+              role: profile.role || 'owner',
+              organization: profile.organization || 'Acme Global Infrastructure',
+              avatar: profile.avatar || 'US',
+              twoFactorEnabled: profile.two_factor_enabled ?? true,
+              apiKeyCount: profile.apiKeyCount ?? 3,
+            };
+            setUser(syncedUser);
+            setIsAuthenticated(true);
+            localStorage.setItem('securebuild_user', JSON.stringify(syncedUser));
+          } else {
+            // Token rejected / 401
+            setUser(null);
+            setIsAuthenticated(false);
+            localStorage.removeItem('securebuild_token');
+            localStorage.removeItem('securebuild_user');
+          }
+        })
+        .catch(() => {
+          // If offline and we had cached user, keep the cached user session
+        })
+        .finally(() => {
+          setIsAuthLoading(false);
+        });
     } else {
-      root.classList.remove('dark');
+      setUser(null);
+      setIsAuthenticated(false);
+      setIsAuthLoading(false);
     }
-  };
+
+    // 4. Multi-tab synchronization: keep login/logout state synchronized across tabs
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'securebuild_token' || e.key === 'securebuild_user') {
+        const curToken = localStorage.getItem('securebuild_token');
+        const curUser = localStorage.getItem('securebuild_user');
+        if (curToken && curUser) {
+          try {
+            setUser(JSON.parse(curUser));
+            setIsAuthenticated(true);
+          } catch {}
+        } else {
+          setUser(null);
+          setIsAuthenticated(false);
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, [applyTheme]);
 
   const setTheme = (newTheme: Theme) => {
     setThemeState(newTheme);
@@ -178,39 +227,125 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const showToast = useCallback((message: string, type: ToastType = 'info') => {
+    const id = Math.random().toString(36).substring(2, 9);
+    setToast({ id, message, type });
+    setTimeout(() => {
+      setToast(prev => (prev?.id === id ? null : prev));
+    }, 4500);
+  }, []);
+
   const login = async (email: string, password = 'admin123456') => {
     try {
       const res = await api.login(email, password);
       if (res && res.user) {
-        setUser(res.user);
+        const profile: UserProfile = {
+          id: res.user.id,
+          name: res.user.name,
+          email: res.user.email,
+          role: res.user.role || 'security_engineer',
+          organization: res.user.organization || 'Acme Global Infrastructure',
+          avatar: res.user.avatar || 'US',
+          twoFactorEnabled: res.user.two_factor_enabled ?? true,
+        };
+        setUser(profile);
         setIsAuthenticated(true);
-        showToast(`Welcome back, ${res.user.name}!`, 'success');
+        localStorage.setItem('securebuild_user', JSON.stringify(profile));
+        showToast(`Welcome back, ${profile.name}!`, 'success');
         return;
       }
-    } catch {
-      // Fallback local session if backend error
+    } catch (err: any) {
+      if (err.status) {
+        showToast(err.message || 'Invalid credentials', 'error');
+        throw err;
+      }
+      // Local fallback only if offline / backend unreachable
+      const initials = email.split('@')[0].replace(/[^a-zA-Z]/g, '').slice(0, 2).toUpperCase() || 'US';
+      const name = email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+      const fallbackUser: UserProfile = {
+        id: `usr_${Date.now().toString(36)}`,
+        name,
+        email,
+        role: 'owner',
+        organization: 'Acme Global Infrastructure',
+        avatar: initials,
+        twoFactorEnabled: true,
+      };
+      const token = `sb_token_${btoa(email)}_${Date.now()}`;
+      localStorage.setItem('securebuild_token', token);
+      localStorage.setItem('securebuild_user', JSON.stringify(fallbackUser));
+      setUser(fallbackUser);
+      setIsAuthenticated(true);
+      showToast(`Welcome, ${name}! (Offline mode)`, 'info');
     }
-    const newUser: UserProfile = {
-      ...defaultUser,
-      email: email || defaultUser.email,
-      name: email.split('@')[0].replace('.', ' ').replace(/\b\w/g, l => l.toUpperCase()) || 'SecOps Admin',
-      avatar: (email[0] || 'A').toUpperCase() + (email[1] || 'D').toUpperCase(),
-    };
-    setUser(newUser);
-    setIsAuthenticated(true);
-    showToast(`Welcome back, ${newUser.name}!`, 'success');
+  };
+
+  const socialLogin = async (provider: 'google' | 'github', email: string, name: string, avatar?: string) => {
+    try {
+      const res = await api.socialLogin(provider, email, name, avatar);
+      if (res && res.user) {
+        const profile: UserProfile = {
+          id: res.user.id,
+          name: res.user.name,
+          email: res.user.email,
+          role: res.user.role || 'owner',
+          organization: res.user.organization || 'Acme Global Infrastructure',
+          avatar: res.user.avatar || 'US',
+          twoFactorEnabled: res.user.two_factor_enabled ?? true,
+        };
+        setUser(profile);
+        setIsAuthenticated(true);
+        localStorage.setItem('securebuild_user', JSON.stringify(profile));
+        showToast(`Welcome, ${profile.name}! Signed in with ${provider === 'google' ? 'Google' : 'GitHub'}.`, 'success');
+      }
+    } catch (err: any) {
+      showToast('Authentication failed. Please try again.', 'error');
+      throw err;
+    }
+  };
+
+  const register = async (email: string, name: string, password: string, role = 'developer') => {
+    try {
+      const res = await api.register(email, name, password, role);
+      if (res && res.user) {
+        const profile: UserProfile = {
+          id: res.user.id,
+          name: res.user.name,
+          email: res.user.email,
+          role: res.user.role || role,
+          organization: res.user.organization || 'Acme Global Infrastructure',
+          avatar: res.user.avatar || 'US',
+          twoFactorEnabled: res.user.two_factor_enabled ?? true,
+        };
+        setUser(profile);
+        setIsAuthenticated(true);
+        localStorage.setItem('securebuild_user', JSON.stringify(profile));
+        showToast(`Welcome to SecureBuild, ${profile.name}!`, 'success');
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Registration failed', 'error');
+      throw err;
+    }
   };
 
   const logout = () => {
     api.logout().catch(() => {});
     setUser(null);
     setIsAuthenticated(false);
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('securebuild_token');
+      localStorage.removeItem('securebuild_user');
+    }
     showToast('Signed out of SecureBuild session.', 'info');
   };
 
   const updateUser = (data: Partial<UserProfile>) => {
     if (user) {
-      setUser({ ...user, ...data });
+      const updated = { ...user, ...data };
+      setUser(updated);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('securebuild_user', JSON.stringify(updated));
+      }
       showToast('Profile preferences updated.', 'success');
     }
   };
@@ -222,14 +357,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const dismissNotification = (id: string) => {
     setNotifications(prev => prev.filter(n => n.id !== id));
-  };
-
-  const showToast = (message: string, type: ToastType = 'info') => {
-    const id = Math.random().toString(36).substring(2, 9);
-    setToast({ id, message, type });
-    setTimeout(() => {
-      setToast(prev => (prev?.id === id ? null : prev));
-    }, 4500);
   };
 
   // Keyboard shortcut for Command Palette (⌘K or Ctrl+K)
@@ -257,7 +384,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setTheme,
         user,
         isAuthenticated,
+        isAuthLoading,
         login,
+        socialLogin,
+        register,
         logout,
         updateUser,
         isCommandPaletteOpen,

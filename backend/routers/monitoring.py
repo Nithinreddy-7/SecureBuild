@@ -114,7 +114,7 @@ async def trigger_advisory_sync(db: AsyncSession = Depends(get_db)):
         db,
         "ADVISORY_FEED_SYNC",
         "threat_intelligence",
-        actor_email="alex.rivera@securebuild.io",
+        actor_email="system@securebuild.io",
         resource_id="osv_nvd",
         details={"synced_records": max(synced_records, 1), "source": "OSV.dev + NVD"}
     )

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { useApp } from '@/context/AppContext';
@@ -31,10 +31,19 @@ export default function SettingsPage() {
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
 
   // Form states
-  const [name, setName] = useState(user?.name || 'Alex Rivera');
-  const [email, setEmail] = useState(user?.email || 'alex.rivera@securebuild.io');
+  const [name, setName] = useState(user?.name || '');
+  const [email, setEmail] = useState(user?.email || '');
   const [org, setOrg] = useState(user?.organization || 'Acme Global Infrastructure');
   const [role, setRole] = useState(user?.role || 'Lead SecOps Engineer');
+
+  useEffect(() => {
+    if (user) {
+      setName(user.name || '');
+      setEmail(user.email || '');
+      setOrg(user.organization || 'Acme Global Infrastructure');
+      setRole(user.role || 'Lead SecOps Engineer');
+    }
+  }, [user]);
 
   // API Keys state
   const [apiKeys, setApiKeys] = useState([
@@ -140,7 +149,7 @@ export default function SettingsPage() {
                 <form onSubmit={handleSaveProfile} className="space-y-4">
                   <div className="flex items-center gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
                     <div className="w-14 h-14 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-lg shadow-md">
-                      {user?.avatar || 'AR'}
+                      {user?.avatar || (name ? name.slice(0, 2).toUpperCase() : 'US')}
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-white">{name}</h4>
