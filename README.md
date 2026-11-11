@@ -1,278 +1,304 @@
-# SecureBuild
+# 🛡️ SecureBuild 2.0 — Enterprise DevSecOps & Supply-Chain Security Platform
 
-**Continuous Software Supply-Chain Security Platform**
+[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
+[![Next.js](https://img.shields.io/badge/Next.js-14.1.4-black)](https://nextjs.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.109+-009688.svg)](https://fastapi.tiangolo.com/)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.0-blue)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.3-38bdf8)](https://tailwindcss.com/)
+[![OPA](https://img.shields.io/badge/Policy-OPA%20Rego-brightgreen)](https://www.openpolicyagent.org/)
+[![CycloneDX](https://img.shields.io/badge/SBOM-CycloneDX%201.5-blueviolet)](https://cyclonedx.org/)
 
-SecureBuild integrates security scanning, SBOM generation, vulnerability monitoring, risk assessment, and automated remediation into the DevOps lifecycle. It provides continuous visibility into your software supply chain — from development through deployment and beyond.
+**SecureBuild 2.0** is an enterprise-grade Application Security (AppSec), Software Supply-Chain Security, and DevSecOps platform. It unifies vulnerability management, SBOM generation & attestation, attack surface exploration, continuous threat intelligence monitoring, and deterministic fail-closed CI/CD policy gates into a single, high-performance security command center.
 
 ---
 
-## Architecture
+## 🏛️ System Architecture
 
 ```mermaid
 flowchart TB
-    subgraph DevPhase["Development"]
-        DEV["Developer"] -->|push| SCM["Git Repository"]
+    subgraph DevSecOps["CI/CD & Source Code"]
+        DEV["Developer"] -->|git push| SCM["GitHub / GitLab"]
+        SCM --> CI["CI/CD Runner (Jenkins / GitLab CI / GitHub Actions)"]
+        CI --> G1["1. Secret Detection (Gitleaks)"]
+        G1 --> G2["2. SAST Analysis (Semgrep)"]
+        G2 --> G3["3. SBOM Ingestion (Syft CycloneDX)"]
+        G3 --> G4["4. SCA Dependency Audit (Grype & OSV.dev)"]
+        G4 --> G5["5. Container Image Scan (Aqua Trivy)"]
+        G5 --> GATE["6. Security Admission Gate (OPA Rego)"]
+        GATE -->|Pass| DEPLOY["Production Deployment"]
+        GATE -->|Fail| BLOCK["Pipeline Blocked (403 / Exit 1)"]
     end
 
-    subgraph CI["CI/CD Pipeline — Jenkins / GitLab"]
-        direction TB
-        S1["Secret Scan<br/>(Gitleaks)"]
-        S2["SAST<br/>(Semgrep)"]
-        S3["SBOM Generation<br/>(Syft)"]
-        S4["Dependency Scan<br/>(Grype)"]
-        S5["Container Build<br/>(Docker)"]
-        S6["Container Scan<br/>(Trivy)"]
-        S7["Security Gate<br/>(OPA)"]
-        S8["Deploy"]
+    subgraph Platform["SecureBuild 2.0 Core Platform"]
+        API["FastAPI Backend Engine (Port 8000)"]
+        DB[("SQLite / PostgreSQL Database")]
+        OPA["Open Policy Agent Engine (Rego)"]
+        MON["Continuous Monitoring & Drift Daemon"]
+        RISK["Composite Risk Scoring Engine"]
+        REM["Automated Remediation Service"]
 
-        S1 --> S2 & S3
-        S2 & S3 --> S4
-        S4 --> S5 --> S6 --> S7 -->|pass| S8
+        API <--> DB
+        API <--> OPA
+        MON -->|Zero-Day Ingestion| API
+        RISK -->|Asset Scoring| API
+        REM -->|PR Generation| CI
     end
 
-    subgraph Core["SecureBuild Platform"]
-        API["FastAPI Backend"]
-        DB["Database"]
-        MON["Continuous Monitor"]
-        RISK["Risk Engine"]
-        REM["Remediation Service"]
+    subgraph Intelligence["Upstream Threat Intelligence"]
+        OSV["Google OSV.dev API"]
+        NVD["NIST NVD 2.0"]
+        GHSA["GitHub Advisory Database"]
+        KEV["CISA Known Exploited (KEV)"]
 
-        API --- DB
-        MON --> API
-        RISK --> API
-        REM --> API
+        OSV & NVD & GHSA & KEV -->|Live Feeds| MON
     end
 
-    subgraph UI["Dashboard"]
-        DASH["Security Dashboard"]
+    subgraph Frontend["Enterprise Command Center"]
+        UI["Next.js 14 Web Portal (Port 3000)"]
+        AUTH["OAuth 2.0 Gate (Google / GitHub / RBAC)"]
+        DASH["Real-Time Security Dashboard"]
+        EXPLORE["Attack Surface & Perimeter Explorer"]
+        SBOM_EXP["CycloneDX SBOM Attestation Viewer"]
+        AUDIT["Immutable Security Audit Trail"]
+
+        UI --> AUTH --> DASH & EXPLORE & SBOM_EXP & AUDIT
+        UI <-->|REST & JWT| API
     end
 
-    subgraph Feeds["Vulnerability Feeds"]
-        NVD["NVD"] & OSV["OSV.dev"] & GHSA["GitHub Advisories"]
-    end
-
-    SCM -->|webhook| CI
-    CI -->|results + SBOM| API
-    Feeds -->|new CVEs| MON
-    MON -->|correlate| DB
-    REM -->|trigger fix| CI
-    UI --> API
+    CI -->|Scan Results & Gate Eval| API
 ```
 
-## Features
+---
 
-- **Software Bill of Materials (SBOM)** — Automatic CycloneDX/SPDX generation and versioning
-- **Multi-Scanner Integration** — Dependency (Grype/OSV), container (Trivy), SAST (Semgrep), secrets (Gitleaks), license compliance
-- **Continuous Vulnerability Monitoring** — Background correlation of new CVEs against deployed SBOMs
-- **Risk Scoring Engine** — Composite risk score factoring vulnerability severity, environment exposure, dependency freshness, and license risk
-- **Automated Remediation Workflows** — Dependency updates with CI/CD pipeline integration
-- **Security Gates** — OPA policy-based deployment gates with configurable thresholds
-- **Dual Pipeline Support** — Jenkins and GitLab CI/CD configurations included
-- **Interactive Dashboard** — Real-time security posture visualization with trend analysis
+## ✨ Key Capabilities & Features
 
-## Quick Start
+### 1. 🔐 Authentication, Route Protection & RBAC
+- **Google & GitHub OAuth 2.0**: Single-click and custom developer sign-in and registration.
+- **Enterprise RBAC**: Role assignments (`Owner`, `Admin`, `Security Engineer`, `Developer`, `Viewer`) with granular action authorizations.
+- **Strict Route Protection**: Unauthenticated requests are immediately gated at `/login`; protected routes only load once validated.
+- **Persistent Sessions**: State preserved in secure storage and validated against `/api/v1/auth/me` with cross-tab logout synchronization.
 
-### Using Docker Compose
+### 2. 🌐 Attack Surface Explorer (`/attack-surface`)
+- Real-time perimeter tracking of ingress endpoints, microservice bindings, and port topologies (HTTP, HTTPS, gRPC, Kafka).
+- Public internet-facing vs. internal VPC exposure filters.
+- Microservice asset blast radius and criticality tiering (Tier 1 Mission Critical through Tier 4).
+
+### 3. 🚦 Deterministic Security Gates (`/gates`)
+- Fail-closed CI/CD deployment blockers evaluating Open Policy Agent (OPA) Rego rules.
+- Interactive **Synthetic Stress Simulator** to test gate decisions against custom vulnerability and license vectors.
+- Copyable, ready-to-run curl snippets for GitHub Actions, GitLab CI, and Jenkins.
+
+### 4. 📜 Policy as Code (`/policies`)
+- Declarative admission rules covering critical CVEs, high severity caps, hardcoded secrets, and copyleft licenses (AGPL-3.0 / GPL-3.0).
+- Live enable/disable toggles with immediate database persistence and tamper-evident audit logging.
+- Built-in live viewer for [`policies/security-gates.rego`](policies/security-gates.rego).
+
+### 5. 📡 Continuous Threat Intelligence (`/monitoring`)
+- Background polling against **Google OSV.dev**, NIST NVD, GitHub Advisory Database, and CISA KEV.
+- 24-hour microservice re-scan schedule to detect zero-day disclosures across already-deployed SBOM packages.
+- One-click **"Sync Feeds"** trigger querying the live Google OSV.dev REST API.
+
+### 6. 📦 SBOM Explorer & Attestation (`/sbom`)
+- Full **CycloneDX 1.5** JSON specification attestation and SPDX 2.3 interoperability.
+- In-browser SBOM parser and validator for external attestation imports.
+- One-click cryptographic SBOM JSON export.
+
+### 7. 🔌 Enterprise Integrations Marketplace (`/integrations`)
+- Connectors for 12 enterprise DevSecOps tools: GitHub, GitLab, Jenkins, Docker, Aqua Trivy, Anchore Grype, Anchore Syft, Semgrep, Gitleaks, OPA, Jira, and Slack.
+- **"Test Link"** button for live host CLI availability checks (`shutil.which`) and API ping tests.
+
+### 8. 📝 Immutable Security Audit Log (`/audit-logs`)
+- SOC 2 and ISO 27001-compliant chronological append-only audit trail.
+- Tracks gate evaluations, scan triggers, policy updates, logins, and IP addresses with expandable JSON payloads.
+
+---
+
+## 🚀 How to Clone and Run on ANY System
+
+### Prerequisites
+
+| Tool | Minimum Version | Installation Link |
+| :--- | :--- | :--- |
+| **Node.js** | `v18.17.0+` (v20+ recommended) | [nodejs.org](https://nodejs.org/) |
+| **Python** | `3.10+` (3.11 / 3.12 recommended) | [python.org](https://www.python.org/) |
+| **Git** | `2.30+` | [git-scm.com](https://git-scm.com/) |
+
+---
+
+### Step 1: Clone the Repository
+
+Open your terminal or command prompt and clone the repository:
 
 ```bash
-git clone https://github.com/your-org/securebuild.git
-cd securebuild
-cp .env.example .env
+git clone https://github.com/Nithinreddy-7/SecureBuild.git
+cd SecureBuild
+```
+
+---
+
+### Step 2: Set Up and Start the Backend (FastAPI)
+
+1. Navigate to the `backend/` directory:
+   ```bash
+   cd backend
+   ```
+
+2. Create and activate a Python virtual environment:
+   - **macOS / Linux:**
+     ```bash
+     python3 -m venv venv
+     source venv/bin/activate
+     ```
+   - **Windows (Command Prompt):**
+     ```cmd
+     python -m venv venv
+     venv\Scripts\activate.bat
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     python -m venv venv
+     venv\Scripts\Activate.ps1
+     ```
+
+3. Install required Python packages:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+4. *(Optional)* Seed initial data:
+   ```bash
+   python seed.py
+   ```
+
+5. Start the FastAPI backend server:
+   ```bash
+   uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+   ```
+
+Backend is now running at **`http://localhost:8000`**!
+- Health Check: [http://localhost:8000/health](http://localhost:8000/health)
+- Swagger API Documentation: [http://localhost:8000/docs](http://localhost:8000/docs)
+
+---
+
+### Step 3: Set Up and Start the Frontend (Next.js 14)
+
+1. Open a **new terminal window** and navigate to `frontend/`:
+   ```bash
+   cd frontend
+   ```
+
+2. Install Node dependencies:
+   ```bash
+   npm install
+   ```
+
+3. Start the Next.js development server:
+   ```bash
+   npm run dev
+   ```
+   *(Or run an optimized production build: `npm run build && npm run start`)*
+
+4. Open your browser and navigate to:
+   👉 **`http://localhost:3000`**
+
+Sign in with Google, GitHub, or create a new enterprise account to access your command center!
+
+---
+
+## 🔄 How to Pull Updates on Any Machine
+
+Whenever updates are pushed to GitHub, pull the latest changes onto any machine:
+
+```bash
+# 1. Navigate to your local project directory
+cd SecureBuild
+
+# 2. Pull the latest commits from the main branch
+git pull origin main
+
+# 3. Update frontend dependencies if changed
+cd frontend && npm install && cd ..
+
+# 4. Update backend dependencies if changed
+cd backend && pip install -r requirements.txt && cd ..
+```
+
+---
+
+## 🐳 Running with Docker Compose (Alternative)
+
+If you prefer running everything containerized:
+
+```bash
+# Start both backend and frontend in Docker
 docker-compose up --build
+
+# Stop the containers
+docker-compose down
 ```
 
-- **Dashboard**: http://localhost:3000
-- **API**: http://localhost:8000
-- **API Docs**: http://localhost:8000/docs
+---
 
-### Manual Setup
-
-#### Backend
-
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-
-# Initialize database with demo data
-python seed.py
-
-# Start the API server
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
-```
-
-#### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-## Project Structure
+## 📁 Repository Directory Structure
 
 ```
-securebuild/
-├── backend/                     # FastAPI backend
-│   ├── main.py                  # Application entry point
-│   ├── config.py                # Configuration management
-│   ├── database.py              # Async SQLAlchemy setup
-│   ├── seed.py                  # Demo data seeder
-│   ├── models/                  # SQLAlchemy ORM models
-│   ├── schemas/                 # Pydantic validation schemas
-│   ├── routers/                 # API endpoint routers
-│   ├── services/                # Business logic layer
-│   ├── scanners/                # Security scanner integrations
-│   ├── tasks/                   # Background monitoring tasks
-│   └── utils/                   # Utility functions
-├── frontend/                    # Next.js 14 dashboard
-│   └── src/
-│       ├── app/                 # App Router pages
-│       ├── components/          # React components
-│       ├── lib/                 # Types, utils, mock data
-│       └── hooks/               # Custom React hooks
-├── pipelines/
-│   ├── jenkins/                 # Jenkinsfile + shared library
-│   └── gitlab/                  # .gitlab-ci.yml
-├── config/
-│   ├── scanners/                # Trivy, Grype, Semgrep, Gitleaks configs
-│   └── securebuild.yaml        # Platform configuration
+SecureBuild/
+├── backend/                       # FastAPI Backend Engine
+│   ├── main.py                    # Server entrypoint & router registry
+│   ├── config.py                  # Environment & settings configuration
+│   ├── database.py                # Async SQLAlchemy setup
+│   ├── seed.py                    # Realistic initial data seeder
+│   ├── models/                    # Database ORM models (User, App, SBOM, Scan, Policy, Audit, etc.)
+│   ├── routers/                   # API routes (/auth, /gates, /policies, /attack-surface, /monitoring, etc.)
+│   ├── services/                  # Business logic (ScannerService, RiskService, RemediationService)
+│   ├── tasks/                     # Background daemons (Continuous monitor, scheduled scans)
+│   ├── utils/                     # Password hashing, JWT token auth, audit logger
+│   └── requirements.txt           # Python dependencies
+├── frontend/                      # Next.js 14 Enterprise Dashboard
+│   ├── src/
+│   │   ├── app/                   # App Router pages (/dashboard, /login, /gates, /policies, /attack-surface, etc.)
+│   │   ├── components/            # Reusable UI components (Sidebar, Header, CommandPalette, DataTables, Badges)
+│   │   ├── context/               # Global AppContext (Theme, Auth, Session Persistence, Notifications)
+│   │   └── lib/                   # API client, TypeScript interfaces, utilities
+│   ├── package.json               # Node.js dependencies & scripts
+│   └── tailwind.config.ts         # Custom design tokens (Graphite, Mint, Cyan)
 ├── policies/
-│   ├── security-gates.rego      # OPA security gate policies
-│   └── vulnerability-sla.yaml  # SLA definitions
-├── docker-compose.yml           # Container orchestration
-├── Makefile                     # Developer commands
-└── README.md
+│   ├── security-gates.rego        # Open Policy Agent admission control rules
+│   └── vulnerability-sla.yaml    # Security remediation SLA thresholds
+├── docker-compose.yml             # Full-stack container orchestration
+├── Makefile                       # Convenient developer shortcut targets
+└── README.md                      # Project documentation
 ```
 
-## API Endpoints
+---
 
-| Group | Endpoint | Description |
-|-------|----------|-------------|
-| **Applications** | `GET /api/v1/applications` | List all monitored applications |
-| | `POST /api/v1/applications` | Register a new application |
-| | `GET /api/v1/applications/{id}/risk-score` | Get computed risk score |
-| **SBOMs** | `POST /api/v1/sboms/generate/{app_id}` | Generate SBOM for application |
-| | `GET /api/v1/sboms/{app_id}` | Get latest SBOM |
-| | `POST /api/v1/sboms/upload` | Upload external SBOM |
-| **Vulnerabilities** | `GET /api/v1/vulnerabilities` | List tracked vulnerabilities |
-| | `GET /api/v1/vulnerabilities/affected-applications/{cve_id}` | Find affected apps |
-| | `POST /api/v1/vulnerabilities/correlate` | Correlate CVE against SBOMs |
-| **Scans** | `POST /api/v1/scans/trigger/{app_id}` | Trigger security scan |
-| | `GET /api/v1/scans/summary/{app_id}` | Aggregated scan summary |
-| **Remediation** | `POST /api/v1/remediation/initiate/{match_id}` | Start remediation workflow |
-| | `POST /api/v1/remediation/{id}/approve` | Approve for deployment |
-| | `GET /api/v1/remediation/stats` | MTTR and success metrics |
-| **Dashboard** | `GET /api/v1/dashboard/overview` | Platform statistics |
-| | `GET /api/v1/dashboard/vulnerability-trends` | 30-day trend data |
-| | `GET /api/v1/dashboard/risk-matrix` | Application risk matrix |
-| **Pipelines** | `POST /api/v1/pipelines/trigger/{app_id}` | Trigger CI/CD pipeline |
-| **Webhooks** | `POST /api/v1/webhooks/jenkins` | Jenkins notification receiver |
-| | `POST /api/v1/webhooks/gitlab` | GitLab notification receiver |
-| | `POST /api/v1/webhooks/vulnerability-feed` | CVE feed webhook |
+## 🧮 Composite Risk Scoring Formula
 
-## Risk Scoring
+The risk score ($0–100$) for each monitored asset is calculated dynamically based on:
 
-The risk score (0–100) for each application is computed as:
+$$\text{Risk Score} = 0.50 \cdot V + 0.20 \cdot E + 0.15 \cdot D + 0.15 \cdot L$$
 
-```
-R = 0.50·V + 0.20·E + 0.15·D + 0.15·L
-```
+| Component | Weight | Explanation |
+| :--- | :---: | :--- |
+| **$V$ (Vulnerability)** | $50\%$ | Weighted severity count: $\text{Critical} \times 10 + \text{High} \times 5 + \text{Medium} \times 2 + \text{Low} \times 1$ |
+| **$E$ (Exposure)** | $20\%$ | Ingress perimeter factor: Production $= 1.0$, Staging $= 0.6$, Development $= 0.3$ |
+| **$D$ (Freshness)** | $15\%$ | Ratio of outdated dependencies with upstream releases available |
+| **$L$ (License)** | $15\%$ | Presence of restrictive copyleft (AGPL-3.0, GPL-3.0) or unknown licenses |
 
-| Factor | Weight | Description |
-|--------|--------|-------------|
-| **V** — Vulnerability Score | 0.50 | Critical×10 + High×5 + Medium×2 + Low×1, normalized to 0–100 |
-| **E** — Environment Exposure | 0.20 | Prod=1.0, Staging=0.6, Dev=0.3 |
-| **D** — Dependency Freshness | 0.15 | Percentage of outdated dependencies |
-| **L** — License Risk | 0.15 | Copyleft and unknown license count |
+---
 
-## Security Gate Policies
-
-Security gates are enforced using OPA (Open Policy Agent) policies:
-
-| Rule | Threshold | Action |
-|------|-----------|--------|
-| Critical vulnerabilities | 0 | **Block deployment** |
-| High vulnerabilities | ≤ 5 | Block if exceeded |
-| Secrets detected | 0 | **Block deployment** |
-| GPL-3.0 in production | Denied | Block deployment |
-| Container runs as root | Denied | Block deployment |
-| Missing SBOM | Required | Block deployment |
-
-## Vulnerability SLAs
-
-| Severity | Remediation Deadline | Escalation |
-|----------|---------------------|------------|
-| **Critical** | 24 hours | Immediate PagerDuty alert |
-| **High** | 7 days | Slack + email after 3 days |
-| **Medium** | 30 days | Email after 15 days |
-| **Low** | 90 days | Monthly report |
-
-## CI/CD Pipeline Integration
-
-### Jenkins
-
-```groovy
-// In your Jenkinsfile
-@Library('securebuild-shared-library') _
-
-pipeline {
-    stages {
-        stage('Security Scan') {
-            steps {
-                secureBuildScan(tool: 'grype', reportPath: 'grype-report.json')
-            }
-        }
-    }
-}
-```
-
-### GitLab CI
-
-```yaml
-# In your .gitlab-ci.yml
-include:
-  - project: 'securebuild/pipeline-templates'
-    file: '/templates/security-scan.yml'
-```
-
-## Make Commands
-
-```bash
-make setup          # Install all dependencies
-make dev            # Start development servers
-make build          # Build everything
-make test           # Run all tests
-make scan           # Run local security scans
-make sbom           # Generate SBOM
-make seed           # Seed demo database
-make docker-up      # Start with Docker Compose
-make docker-down    # Stop Docker Compose
-make clean          # Clean build artifacts
-```
-
-## Technology Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Backend API | Python 3.11, FastAPI, SQLAlchemy 2.0, Pydantic v2 |
-| Database | SQLite (dev) / PostgreSQL (prod) |
-| Frontend | Next.js 14, TypeScript, Tailwind CSS |
-| CI/CD | Jenkins, GitLab CI |
-| SBOM | CycloneDX 1.5, SPDX 2.3 |
-| Scanning | Trivy, Grype, Syft, Semgrep, Gitleaks |
-| Policy | OPA (Rego) |
-| Containers | Docker, docker-compose |
-
-## Contributing
+## 🤝 Contributing
 
 1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/my-feature`)
-3. Commit your changes (`git commit -am 'Add new feature'`)
-4. Push to the branch (`git push origin feature/my-feature`)
-5. Open a Pull Request
+2. Create a feature branch: `git checkout -b feature/new-capability`
+3. Commit changes: `git commit -m "feat: add capability"`
+4. Push to branch: `git push origin feature/new-capability`
+5. Submit a Pull Request
 
-## License
+---
 
-This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
+## 📄 License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
