@@ -11,7 +11,10 @@ from database import get_db, AsyncSessionLocal
 from models.pipeline import PipelineRun
 from models.application import Application
 from models.vulnerability import Vulnerability, VulnerabilityMatch
+from models.user import User
 from schemas.pipeline import PipelineRunResponse
+from utils.auth import require_roles
+from utils.audit import record_audit_log
 
 router = APIRouter()
 
@@ -238,7 +241,12 @@ async def list_pipelines(skip: int = 0, limit: int = 50, db: AsyncSession = Depe
     return [enrich_pipeline(run, app_name) for run, app_name in rows]
 
 @router.post("/trigger/{app_id}", response_model=PipelineRunResponse)
-async def trigger_pipeline(app_id: str, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+async def trigger_pipeline(
+    app_id: str,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     app_res = await db.execute(select(Application).filter(Application.id == app_id))
     app = app_res.scalar_one_or_none()
     if not app:
@@ -276,7 +284,12 @@ async def trigger_pipeline(app_id: str, background_tasks: BackgroundTasks, db: A
 
 @router.post("/{run_id}/rerun", response_model=PipelineRunResponse)
 @router.post("/rerun/{run_id}", response_model=PipelineRunResponse)
-async def rerun_pipeline(run_id: str, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+async def rerun_pipeline(
+    run_id: str,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     result = await db.execute(
         select(PipelineRun, Application.name.label("app_name"))
         .outerjoin(Application, Application.id == PipelineRun.application_id)

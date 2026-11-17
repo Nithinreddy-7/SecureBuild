@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+import os
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, func
 from typing import List, Optional
@@ -6,10 +7,23 @@ from typing import List, Optional
 from database import get_db
 from models.sbom import SBOM, SBOMComponent
 from models.vulnerability import VulnerabilityMatch
+from models.user import User
 from schemas.sbom import SBOMCreate, SBOMResponse, SBOMComponentResponse
 from services.sbom_service import SBOMService
+from utils.auth import require_roles, get_optional_user
 
 router = APIRouter()
+
+CONFIGURED_RUNNER_KEY = os.getenv("SECUREBUILD_API_KEY", "your_api_key_here")
+
+async def verify_sbom_uploader(request: Request, user = Depends(get_optional_user)):
+    auth_hdr = request.headers.get("authorization", "").replace("Bearer ", "").strip()
+    key_hdr = request.headers.get("x-securebuild-key", "").strip()
+    if auth_hdr == CONFIGURED_RUNNER_KEY or key_hdr == CONFIGURED_RUNNER_KEY:
+        return "runner"
+    if user:
+        return user.email
+    raise HTTPException(status_code=401, detail="Authentication required: Provide a valid SECUREBUILD_API_KEY or Bearer token.")
 
 @router.get("/components", response_model=List[SBOMComponentResponse])
 async def list_all_components(
@@ -53,7 +67,11 @@ async def list_all_components(
     return enriched
 
 @router.post("/generate/{app_id}", response_model=SBOMResponse)
-async def generate_sbom(app_id: str, db: AsyncSession = Depends(get_db)):
+async def generate_sbom(
+    app_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     sbom = await SBOMService.generate_sbom(app_id)
     db.add(sbom)
     await db.commit()
@@ -126,6 +144,10 @@ async def get_sbom_components(sbom_id: str, db: AsyncSession = Depends(get_db)):
     return enriched
 
 @router.post("/upload", response_model=SBOMResponse)
-async def upload_sbom(sbom_in: SBOMCreate, db: AsyncSession = Depends(get_db)):
+async def upload_sbom(
+    sbom_in: SBOMCreate,
+    uploader = Depends(verify_sbom_uploader),
+    db: AsyncSession = Depends(get_db)
+):
     sbom = await SBOMService.parse_sbom(db, sbom_in.application_id, sbom_in.content, sbom_in.format)
     return sbom

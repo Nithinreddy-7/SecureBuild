@@ -4,6 +4,7 @@ import hashlib
 import base64
 import json
 import time
+import logging
 from typing import Optional, Dict, Any
 from fastapi import HTTPException, Security, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -13,7 +14,17 @@ from sqlalchemy import select
 from database import get_db
 from models.user import User
 
-SECRET_KEY = os.getenv("SECRET_KEY", "securebuild-super-secret-key-entropy-9941a87b")
+logger = logging.getLogger(__name__)
+
+DEFAULT_INSECURE_SECRET = "securebuild-super-secret-key-entropy-9941a87b"
+SECRET_KEY = os.getenv("SECRET_KEY", DEFAULT_INSECURE_SECRET)
+
+if SECRET_KEY == DEFAULT_INSECURE_SECRET:
+    if os.getenv("ENV") == "production":
+        raise RuntimeError("FATAL SECURITY ERROR: Insecure default SECRET_KEY detected in production environment! Set SECRET_KEY in your environment.")
+    else:
+        logger.warning("SECURITY WARNING: Using default development SECRET_KEY. Configure a strong SECRET_KEY in production.")
+
 TOKEN_EXPIRY_SECONDS = 86400 * 7 # 7 days
 
 security_bearer = HTTPBearer(auto_error=False)

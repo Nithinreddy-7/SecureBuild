@@ -57,12 +57,9 @@ async def evaluate_gate(
     high_count = 0
     violations: List[str] = []
 
-    # If explicit vulnerability counts were posted directly in JSON body:
-    if "vulnerabilities" in body_data and isinstance(body_data["vulnerabilities"], dict):
-        critical_count = body_data["vulnerabilities"].get("critical", 0)
-        high_count = body_data["vulnerabilities"].get("high", 0)
-    elif app:
-        # Query open vulnerabilities for this application
+    # Authoritative vulnerability metrics: query the database whenever an application is targeted
+    if app:
+        # Query open vulnerabilities for this application from the database
         query = (
             select(Vulnerability.severity, func.count(Vulnerability.id))
             .join(VulnerabilityMatch, VulnerabilityMatch.vulnerability_id == Vulnerability.id)
@@ -74,6 +71,10 @@ async def evaluate_gate(
         counts = {row[0].lower(): row[1] for row in res.all() if row[0]}
         critical_count = counts.get("critical", 0)
         high_count = counts.get("high", 0)
+    elif "vulnerabilities" in body_data and isinstance(body_data["vulnerabilities"], dict):
+        # Only use payload parameters for synthetic gate simulation when no application is targeted
+        critical_count = body_data["vulnerabilities"].get("critical", 0)
+        high_count = body_data["vulnerabilities"].get("high", 0)
 
     # Evaluate rules from policies/security-gates.rego
     if critical_count > 0:

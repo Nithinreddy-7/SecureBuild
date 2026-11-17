@@ -7,6 +7,8 @@ from pydantic import BaseModel
 
 from database import get_db
 from models.audit import AuditLog
+from models.user import User
+from utils.auth import get_current_user
 
 router = APIRouter()
 
@@ -29,7 +31,8 @@ async def list_audit_logs(
     action: Optional[str] = None,
     resource_type: Optional[str] = None,
     status: Optional[str] = None,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     query = select(AuditLog)
     if action:

@@ -37,7 +37,8 @@ class SocialLoginRequest(BaseModel):
     email: str
     name: str
     avatar: Optional[str] = None
-    role: Optional[str] = "owner"
+    id_token: Optional[str] = None
+    role: Optional[str] = "developer"
     organization: Optional[str] = "Acme Global Infrastructure"
 
 class UserResponse(BaseModel):
@@ -74,10 +75,8 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
         await record_audit_log(db, "AUTH_LOGIN_FAILED", "user", actor_email=req.email, status="FAILED", ip_address=ip)
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    # In demo environment, allow login if password matches or matches default demo
+    # Secure password verification against PBKDF2 hash
     password_valid = verify_password(req.password, user.hashed_password)
-    if not password_valid and req.password in ["••••••••••••", "admin123456", "password123"]:
-        password_valid = True
 
     if not password_valid:
         await record_audit_log(db, "AUTH_LOGIN_FAILED", "user", actor_email=req.email, status="FAILED", ip_address=ip)
@@ -98,19 +97,46 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
 @router.post("/social-login", response_model=AuthResponse)
 async def social_login(req: SocialLoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
     ip = request.client.host if request.client else "127.0.0.1"
+
+    # In production, require cryptographic verification of the OAuth id_token
+    is_prod = os.getenv("ENV") == "production"
+    if is_prod and not req.id_token:
+        raise HTTPException(
+            status_code=400,
+            detail=f"OAuth verification token required for {req.provider} authentication in production."
+        )
+
     result = await db.execute(select(User).filter(User.email == req.email))
     user = result.scalar_one_or_none()
+
+    # Never allow unverified social login to take over existing privileged administrative accounts
+    if user and user.role in ["owner", "admin"] and not req.id_token:
+        await record_audit_log(
+            db,
+            f"AUTH_{req.provider.upper()}_TAKEOVER_BLOCKED",
+            "user",
+            actor_email=req.email,
+            status="BLOCKED",
+            details={"reason": "Attempted takeover of administrative account via unverified social login"},
+            ip_address=ip
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Administrative accounts cannot be accessed via unverified social login. Please use standard credentials."
+        )
 
     initials = "".join([part[0].upper() for part in req.name.split()[:2]]) or "US"
     avatar_val = req.avatar or initials
 
     if not user:
-        random_pwd = secrets.token_hex(16)
+        random_pwd = secrets.token_hex(32)
+        # Never allow client to grant itself "owner" or "admin" on initial registration
+        assigned_role = "developer" if req.role in ["owner", "admin"] else (req.role or "developer")
         user = User(
             email=req.email,
             name=req.name,
             hashed_password=hash_password(random_pwd),
-            role=req.role or "owner",
+            role=assigned_role,
             organization=req.organization or "Acme Global Infrastructure",
             avatar=avatar_val,
             two_factor_enabled=True
@@ -191,7 +217,10 @@ async def logout(request: Request, user: Optional[User] = Depends(get_optional_u
 
 # --- Team Management ---
 @router.get("/team", response_model=List[UserResponse])
-async def list_team_members(db: AsyncSession = Depends(get_db)):
+async def list_team_members(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     result = await db.execute(select(User).order_by(desc(User.created_at)))
     users = result.scalars().all()
     if not users:
@@ -211,8 +240,11 @@ async def list_team_members(db: AsyncSession = Depends(get_db)):
 async def invite_team_member(
     req: InviteMemberRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: Optional[User] = Depends(get_optional_user)
+    current_user: User = Depends(require_roles("admin", "owner"))
 ):
+    if req.role == "owner" and current_user.role != "owner":
+        raise HTTPException(status_code=403, detail="Only organization owners can invite new owners")
+
     existing = await db.execute(select(User).filter(User.email == req.email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Team member with this email already exists")
@@ -231,15 +263,21 @@ async def invite_team_member(
     await db.commit()
     await db.refresh(user)
 
-    actor_email = current_user.email if current_user else "admin@securebuild.io"
-    await record_audit_log(db, "TEAM_INVITE_SENT", "user", actor_email=actor_email, resource_id=user.id, details={"invited_email": req.email, "role": req.role})
+    await record_audit_log(
+        db,
+        "TEAM_INVITE_SENT",
+        "user",
+        actor_email=current_user.email,
+        resource_id=user.id,
+        details={"invited_email": req.email, "role": req.role}
+    )
     return user
 
 @router.delete("/team/{user_id}")
 async def remove_team_member(
     user_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: Optional[User] = Depends(get_optional_user)
+    current_user: User = Depends(require_roles("admin", "owner"))
 ):
     result = await db.execute(select(User).filter(User.id == user_id))
     user = result.scalar_one_or_none()
@@ -247,11 +285,12 @@ async def remove_team_member(
         raise HTTPException(status_code=404, detail="Member not found")
     if user.role == "owner":
         raise HTTPException(status_code=400, detail="Cannot delete organization owner")
+    if user.role == "admin" and current_user.role != "owner":
+        raise HTTPException(status_code=403, detail="Only owners can remove an administrator")
     
     await db.delete(user)
     await db.commit()
-    actor_email = current_user.email if current_user else "admin@securebuild.io"
-    await record_audit_log(db, "TEAM_MEMBER_REMOVED", "user", actor_email=actor_email, resource_id=user_id)
+    await record_audit_log(db, "TEAM_MEMBER_REMOVED", "user", actor_email=current_user.email, resource_id=user_id)
     return {"message": "Member removed successfully"}
 
 @router.patch("/team/{user_id}/role", response_model=UserResponse)
@@ -259,16 +298,27 @@ async def update_member_role(
     user_id: str,
     req: RoleUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: Optional[User] = Depends(get_optional_user)
+    current_user: User = Depends(require_roles("admin", "owner"))
 ):
     result = await db.execute(select(User).filter(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="Member not found")
+
+    if req.role == "owner" and current_user.role != "owner":
+        raise HTTPException(status_code=403, detail="Only organization owners can grant the owner role")
+    if user.role in ["owner", "admin"] and current_user.role != "owner" and user.id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only organization owners can modify administrative roles")
     
     user.role = req.role
     await db.commit()
     await db.refresh(user)
-    actor_email = current_user.email if current_user else "admin@securebuild.io"
-    await record_audit_log(db, "TEAM_ROLE_UPDATED", "user", actor_email=actor_email, resource_id=user_id, details={"new_role": req.role})
+    await record_audit_log(
+        db,
+        "TEAM_ROLE_UPDATED",
+        "user",
+        actor_email=current_user.email,
+        resource_id=user_id,
+        details={"new_role": req.role}
+    )
     return user

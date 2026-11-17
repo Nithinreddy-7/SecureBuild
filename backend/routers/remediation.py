@@ -9,8 +9,11 @@ from models.remediation import RemediationWorkflow
 from models.application import Application
 from models.vulnerability import Vulnerability, VulnerabilityMatch
 from models.sbom import SBOMComponent
+from models.user import User
 from schemas.remediation import RemediationWorkflowResponse
 from services.remediation_service import RemediationService
+from utils.auth import require_roles, get_current_user
+from utils.audit import record_audit_log
 
 router = APIRouter()
 
@@ -89,8 +92,22 @@ async def list_remediations(db: AsyncSession = Depends(get_db)):
     return [await enrich_workflow(db, w) for w in workflows]
 
 @router.post("/initiate/{match_id}", response_model=RemediationWorkflowResponse)
-async def initiate_remediation(match_id: str, app_id: str, db: AsyncSession = Depends(get_db)):
+async def initiate_remediation(
+    match_id: str,
+    app_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     workflow = await RemediationService.create_workflow(db, match_id, app_id)
+    await record_audit_log(
+        db,
+        "REMEDIATION_INITIATED",
+        "remediation",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=workflow.id,
+        details={"match_id": match_id, "application_id": app_id}
+    )
     return await enrich_workflow(db, workflow)
 
 async def _resolve_remediation(id: str, db: AsyncSession):
@@ -114,7 +131,11 @@ async def get_remediation(id: str, db: AsyncSession = Depends(get_db)):
     return await enrich_workflow(db, workflow)
 
 @router.post("/{id}/approve")
-async def approve_remediation(id: str, db: AsyncSession = Depends(get_db)):
+async def approve_remediation(
+    id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     workflow = await _resolve_remediation(id, db)
     if not workflow:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -122,6 +143,16 @@ async def approve_remediation(id: str, db: AsyncSession = Depends(get_db)):
     workflow.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(workflow)
+
+    await record_audit_log(
+        db,
+        "REMEDIATION_APPROVED",
+        "remediation",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=workflow.id
+    )
+
     try:
         await RemediationService.trigger_pipeline(workflow.id)
     except Exception:
@@ -129,7 +160,11 @@ async def approve_remediation(id: str, db: AsyncSession = Depends(get_db)):
     return {"message": "Remediation approved and pipeline triggered", "status": "Validated", "id": workflow.id}
 
 @router.post("/{id}/reject")
-async def reject_remediation(id: str, db: AsyncSession = Depends(get_db)):
+async def reject_remediation(
+    id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     workflow = await _resolve_remediation(id, db)
     if not workflow:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -137,6 +172,16 @@ async def reject_remediation(id: str, db: AsyncSession = Depends(get_db)):
     workflow.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(workflow)
+
+    await record_audit_log(
+        db,
+        "REMEDIATION_REJECTED",
+        "remediation",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=workflow.id
+    )
+
     return {"message": "Remediation rejected", "status": "Rejected", "id": workflow.id}
 
 @router.get("/stats/overview")

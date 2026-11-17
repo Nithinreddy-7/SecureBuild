@@ -8,8 +8,11 @@ from database import get_db
 from models.vulnerability import Vulnerability, VulnerabilityMatch
 from models.application import Application
 from models.sbom import SBOMComponent
+from models.user import User
 from schemas.vulnerability import VulnerabilityResponse
 from services.vulnerability_service import VulnerabilityService
+from utils.auth import require_roles
+from utils.audit import record_audit_log
 
 router = APIRouter()
 
@@ -121,7 +124,13 @@ async def correlate_vulnerabilities(background_tasks: BackgroundTasks, db: Async
 
 @router.patch("/{id}", response_model=VulnerabilityResponse)
 @router.patch("/{id}/status", response_model=VulnerabilityResponse)
-async def update_status(id: str, status: Optional[str] = None, payload: Optional[dict] = None, db: AsyncSession = Depends(get_db)):
+async def update_status(
+    id: str,
+    status: Optional[str] = None,
+    payload: Optional[dict] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     result = await db.execute(select(Vulnerability).filter((Vulnerability.id == id) | (Vulnerability.cve_id == id)))
     vuln = result.scalar_one_or_none()
     if not vuln and (id == "CVE-2024-1597" or id.lower().startswith("cve-")):
@@ -134,4 +143,15 @@ async def update_status(id: str, status: Optional[str] = None, payload: Optional
     vuln.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(vuln)
+
+    await record_audit_log(
+        db,
+        "VULNERABILITY_STATUS_UPDATED",
+        "vulnerability",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=vuln.cve_id,
+        details={"new_status": vuln.status}
+    )
+
     return await enrich_vulnerability(db, vuln)

@@ -1,17 +1,31 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, UploadFile, File, Form
+import os
+import json
+from datetime import datetime
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, UploadFile, File, Form, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
-from typing import List, Optional
-from datetime import datetime
-import json
 
 from database import get_db
 from models.scan import ScanResult
 from models.application import Application
+from models.user import User
 from schemas.scan import ScanResultResponse, ScanResultCreate
 from services.scanner_service import ScannerService
+from utils.auth import require_roles, get_current_user, get_optional_user
 
 router = APIRouter()
+
+CONFIGURED_RUNNER_KEY = os.getenv("SECUREBUILD_API_KEY", "your_api_key_here")
+
+async def verify_uploader(request: Request, user = Depends(get_optional_user)):
+    auth_hdr = request.headers.get("authorization", "").replace("Bearer ", "").strip()
+    key_hdr = request.headers.get("x-securebuild-key", "").strip()
+    if auth_hdr == CONFIGURED_RUNNER_KEY or key_hdr == CONFIGURED_RUNNER_KEY:
+        return "runner"
+    if user:
+        return user.email
+    raise HTTPException(status_code=401, detail="Authentication required: Provide a valid SECUREBUILD_API_KEY or Bearer token.")
 
 def enrich_scan(scan: ScanResult, app_name: str = None) -> dict:
     started_iso = scan.started_at.isoformat() if scan.started_at else datetime.utcnow().isoformat()
@@ -47,7 +61,12 @@ async def list_all_scans(skip: int = 0, limit: int = 100, db: AsyncSession = Dep
     return [enrich_scan(scan, app_name) for scan, app_name in rows]
 
 @router.post("/trigger/{app_id}", response_model=List[ScanResultResponse])
-async def trigger_scan(app_id: str, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+async def trigger_scan(
+    app_id: str,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     # Verify app exists
     app_res = await db.execute(select(Application).filter(Application.id == app_id))
     app = app_res.scalar_one_or_none()
@@ -69,7 +88,10 @@ async def trigger_scan(app_id: str, background_tasks: BackgroundTasks, db: Async
     return [enrich_scan(s, app_name) for s in scans]
 
 @router.post("/trigger-all", response_model=List[ScanResultResponse])
-async def trigger_all_scans(db: AsyncSession = Depends(get_db)):
+async def trigger_all_scans(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("security_engineer", "admin", "owner"))
+):
     apps_res = await db.execute(select(Application).filter(Application.status != "archived"))
     apps = apps_res.scalars().all()
     all_scans = []
@@ -125,6 +147,7 @@ async def upload_scan_report(
     tool: str = Form(...),
     build_id: Optional[str] = Form(None),
     report: UploadFile = File(...),
+    uploader = Depends(verify_uploader),
     db: AsyncSession = Depends(get_db)
 ):
     """Receives scan artifacts (Gitleaks, Syft, Semgrep, Grype, Trivy) uploaded by CI pipelines."""

@@ -7,8 +7,11 @@ from database import get_db
 from models.application import Application
 from models.vulnerability import Vulnerability, VulnerabilityMatch
 from models.scan import ScanResult
+from models.user import User
 from schemas.application import ApplicationCreate, ApplicationUpdate, ApplicationResponse
 from services.risk_service import RiskService
+from utils.auth import require_roles, get_current_user
+from utils.audit import record_audit_log
 
 router = APIRouter()
 
@@ -82,11 +85,24 @@ async def list_applications(skip: int = 0, limit: int = 100, db: AsyncSession = 
     return enriched
 
 @router.post("/", response_model=ApplicationResponse)
-async def create_application(app: ApplicationCreate, db: AsyncSession = Depends(get_db)):
+async def create_application(
+    app: ApplicationCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     db_app = Application(**app.model_dump())
     db.add(db_app)
     await db.commit()
     await db.refresh(db_app)
+    await record_audit_log(
+        db,
+        "APPLICATION_CREATED",
+        "application",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=db_app.id,
+        details={"name": db_app.name, "environment": db_app.environment}
+    )
     return await enrich_application(db, db_app)
 
 @router.get("/{id}", response_model=ApplicationResponse)
@@ -109,7 +125,12 @@ async def get_application(id: str, db: AsyncSession = Depends(get_db)):
     return await enrich_application(db, app)
 
 @router.put("/{id}", response_model=ApplicationResponse)
-async def update_application(id: str, app_update: ApplicationUpdate, db: AsyncSession = Depends(get_db)):
+async def update_application(
+    id: str,
+    app_update: ApplicationUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
+):
     result = await db.execute(select(Application).filter(Application.id == id))
     app = result.scalar_one_or_none()
     if not app:
@@ -120,10 +141,22 @@ async def update_application(id: str, app_update: ApplicationUpdate, db: AsyncSe
         
     await db.commit()
     await db.refresh(app)
+    await record_audit_log(
+        db,
+        "APPLICATION_UPDATED",
+        "application",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=id
+    )
     return await enrich_application(db, app)
 
 @router.delete("/{id}")
-async def archive_application(id: str, db: AsyncSession = Depends(get_db)):
+async def archive_application(
+    id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("admin", "owner"))
+):
     result = await db.execute(select(Application).filter(Application.id == id))
     app = result.scalar_one_or_none()
     if not app:
@@ -131,6 +164,14 @@ async def archive_application(id: str, db: AsyncSession = Depends(get_db)):
     
     app.status = "archived"
     await db.commit()
+    await record_audit_log(
+        db,
+        "APPLICATION_ARCHIVED",
+        "application",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=id
+    )
     return {"message": "Application archived successfully", "id": id}
 
 @router.get("/{id}/risk-score")

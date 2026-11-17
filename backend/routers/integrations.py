@@ -9,7 +9,9 @@ from pydantic import BaseModel
 
 from database import get_db
 from models.integration import Integration
+from models.user import User
 from utils.audit import record_audit_log
+from utils.auth import require_roles, get_current_user
 
 router = APIRouter()
 
@@ -224,7 +226,12 @@ async def test_integration(name: str, db: AsyncSession = Depends(get_db)):
     }
 
 @router.post("/{name}/configure")
-async def configure_integration(name: str, payload: IntegrationConfigPayload, db: AsyncSession = Depends(get_db)):
+async def configure_integration(
+    name: str,
+    payload: IntegrationConfigPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("admin", "owner"))
+):
     result = await db.execute(select(Integration).filter(Integration.name == name))
     rec = result.scalar_one_or_none()
     if not rec:
@@ -247,16 +254,34 @@ async def configure_integration(name: str, payload: IntegrationConfigPayload, db
         rec.error_message = None
 
     await db.commit()
-    await record_audit_log(db, "INTEGRATION_CONFIGURED", "integration", actor_email="admin@securebuild.io", resource_id=name)
+    await record_audit_log(
+        db,
+        "INTEGRATION_CONFIGURED",
+        "integration",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=name
+    )
     return {"message": f"Integration {name} configured successfully", "status": "connected"}
 
 @router.post("/{name}/disconnect")
-async def disconnect_integration(name: str, db: AsyncSession = Depends(get_db)):
+async def disconnect_integration(
+    name: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("admin", "owner"))
+):
     result = await db.execute(select(Integration).filter(Integration.name == name))
     rec = result.scalar_one_or_none()
     if rec:
         rec.status = "not_configured"
         rec.config = None
         await db.commit()
-    await record_audit_log(db, "INTEGRATION_DISCONNECTED", "integration", actor_email="admin@securebuild.io", resource_id=name)
+    await record_audit_log(
+        db,
+        "INTEGRATION_DISCONNECTED",
+        "integration",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        resource_id=name
+    )
     return {"message": f"Integration {name} disconnected", "status": "not_configured"}

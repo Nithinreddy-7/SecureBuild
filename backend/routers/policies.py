@@ -8,7 +8,9 @@ from pydantic import BaseModel
 
 from database import get_db
 from models.policy import PolicyRule
+from models.user import User
 from utils.audit import record_audit_log
+from utils.auth import require_roles, get_current_user
 
 router = APIRouter()
 
@@ -112,7 +114,11 @@ async def list_policies(db: AsyncSession = Depends(get_db)):
     return rules
 
 @router.patch("/{rule_id}/toggle")
-async def toggle_policy(rule_id: str, db: AsyncSession = Depends(get_db)):
+async def toggle_policy(
+    rule_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("admin", "owner", "security_engineer"))
+):
     result = await db.execute(select(PolicyRule).filter(PolicyRule.rule_id == rule_id))
     rule = result.scalar_one_or_none()
     if not rule:
@@ -126,7 +132,8 @@ async def toggle_policy(rule_id: str, db: AsyncSession = Depends(get_db)):
         db,
         "POLICY_TOGGLED",
         "policy",
-        actor_email="admin@securebuild.io",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
         resource_id=rule.rule_id,
         details={"rule_name": rule.name, "enforced": rule.enforced}
     )
