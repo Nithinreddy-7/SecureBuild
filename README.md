@@ -8,6 +8,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.3-38bdf8)](https://tailwindcss.com/)
 [![OPA](https://img.shields.io/badge/Policy-OPA%20Rego-brightgreen)](https://www.openpolicyagent.org/)
 [![CycloneDX](https://img.shields.io/badge/SBOM-CycloneDX%201.5-blueviolet)](https://cyclonedx.org/)
+[![Security Audit](https://img.shields.io/badge/Security%20Audit-Remediated%20%26%20Verified-brightgreen)](SECURITY_AUDIT.md)
 
 **SecureBuild 2.0** is an enterprise-grade Application Security (AppSec), Software Supply-Chain Security, and DevSecOps platform. It unifies vulnerability management, SBOM generation & attestation, attack surface exploration, continuous threat intelligence monitoring, and deterministic fail-closed CI/CD policy gates into a single, high-performance security command center.
 
@@ -286,6 +287,14 @@ $$\text{Risk Score} = 0.50 \cdot V + 0.20 \cdot E + 0.15 \cdot D + 0.15 \cdot L$
 | **$E$ (Exposure)** | $20\%$ | Ingress perimeter factor: Production $= 1.0$, Staging $= 0.6$, Development $= 0.3$ |
 | **$D$ (Freshness)** | $15\%$ | Ratio of outdated dependencies with upstream releases available |
 | **$L$ (License)** | $15\%$ | Presence of restrictive copyleft (AGPL-3.0, GPL-3.0) or unknown licenses |
+
+---
+
+## 🔒 Security Audit & Defensive Hardening
+
+SecureBuild 2.0 has completed a source-grounded security audit using [Cloudflare's Security Audit Skill](https://github.com/cloudflare/security-audit-skill). All 9 identified vulnerabilities (across authentication, privilege escalation, CI/CD admission gates, and CORS configurations) have been defensively remediated and verified with automated regression tests.
+
+👉 Read the full audit breakdown, findings, and resolutions in [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
 
 ---
 
