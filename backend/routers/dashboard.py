@@ -10,11 +10,16 @@ from models.remediation import RemediationWorkflow
 from models.scan import ScanResult
 from models.pipeline import PipelineRun
 from services.risk_service import RiskService
+from models.user import User
+from utils.auth import get_current_user
 
 router = APIRouter()
 
 @router.get("/overview")
-async def get_overview(db: AsyncSession = Depends(get_db)):
+async def get_overview(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     # 1. Total applications
     apps_result = await db.execute(select(Application).filter(Application.status != "archived"))
     apps = apps_result.scalars().all()
@@ -73,12 +78,18 @@ async def get_overview(db: AsyncSession = Depends(get_db)):
     }
 
 @router.get("/risk-matrix")
-async def get_risk_matrix(db: AsyncSession = Depends(get_db)):
+async def get_risk_matrix(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     matrix = await RiskService.generate_risk_matrix(db)
     return matrix
 
 @router.get("/vulnerability-trends")
-async def get_trends(db: AsyncSession = Depends(get_db)):
+async def get_trends(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     # Generate realistic 30-day lifecycle trend data
     base_date = datetime.utcnow() - timedelta(days=29)
     trends = []
@@ -94,7 +105,10 @@ async def get_trends(db: AsyncSession = Depends(get_db)):
     return trends
 
 @router.get("/compliance-summary")
-async def get_compliance_summary(db: AsyncSession = Depends(get_db)):
+async def get_compliance_summary(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     return {
         "SOC 2": {"status": "Compliant", "score": 96, "failing_controls": 1},
         "ISO 27001": {"status": "Compliant", "score": 92, "failing_controls": 2},
@@ -103,7 +117,10 @@ async def get_compliance_summary(db: AsyncSession = Depends(get_db)):
     }
 
 @router.get("/recent-activity")
-async def get_recent_activity(db: AsyncSession = Depends(get_db)):
+async def get_recent_activity(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     activities = []
 
     # Get recent scans

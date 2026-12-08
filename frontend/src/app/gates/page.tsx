@@ -411,7 +411,7 @@ export default function SecurityGatesPage() {
                 </span>
               </div>
               <button
-                onClick={() => copySnippet(`GATE_RESP=$(curl -s -w "%{http_code}" -o /tmp/gate_res.json "http://localhost:8000/gates/evaluate?application_id=$APP_ID&format=json")\nSTATUS_CODE=$(echo "$GATE_RESP" | tail -n1)\nif [ "$STATUS_CODE" -ne 200 ]; then\n  echo "❌ Security Gate FAILED. Deployment blocked."\n  cat /tmp/gate_res.json\n  exit 1\nfi\necho "✓ Security Gate PASSED."`)}
+                onClick={() => copySnippet(`GATE_STATUS=$(curl -sS -H "Authorization: Bearer $SECUREBUILD_API_KEY" "http://localhost:8000/api/v1/gates/evaluate?application_id=$APP_ID")\nif [ "$GATE_STATUS" != "PASS" ]; then\n  echo "❌ Security Gate FAILED: $GATE_STATUS"\n  exit 1\nfi\necho "✓ Security Gate PASSED."`)}
                 className="inline-flex items-center gap-1 text-xs text-emerald-500 hover:text-emerald-400 font-medium"
               >
                 <Copy className="w-3.5 h-3.5" />
@@ -421,14 +421,12 @@ export default function SecurityGatesPage() {
 
             <pre className="p-3 rounded-lg bg-slate-900 text-slate-200 font-mono text-[11px] overflow-x-auto leading-relaxed border border-slate-800">
 {`# SecureBuild Deterministic Gate Check
-GATE_RESP=$(curl -s -w "%{http_code}" -o /tmp/gate_res.json \\
-  "http://localhost:8000/gates/evaluate?application_id=$APP_ID&format=json")
+GATE_STATUS=$(curl -sS \\
+  -H "Authorization: Bearer $SECUREBUILD_API_KEY" \\
+  "http://localhost:8000/api/v1/gates/evaluate?application_id=$APP_ID")
 
-STATUS_CODE=$(echo "$GATE_RESP" | tail -n1)
-
-if [ "$STATUS_CODE" -ne 200 ]; then
-  echo "❌ Security Gate FAILED. Deployment blocked by SecureBuild OPA policy."
-  cat /tmp/gate_res.json
+if [ "$GATE_STATUS" != "PASS" ]; then
+  echo "❌ Security Gate FAILED ($GATE_STATUS). Deployment blocked by SecureBuild OPA policy."
   exit 1
 fi
 

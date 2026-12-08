@@ -11,10 +11,12 @@ from models.sbom import SBOMComponent
 from models.user import User
 from schemas.vulnerability import VulnerabilityResponse
 from services.vulnerability_service import VulnerabilityService
-from utils.auth import require_roles
+from utils.auth import require_roles, get_current_user
 from utils.audit import record_audit_log
 
 router = APIRouter()
+
+ALLOWED_VULN_STATUSES = {"new", "analyzing", "confirmed", "false_positive", "resolved", "in_remediation"}
 
 async def enrich_vulnerability(db: AsyncSession, vuln: Vulnerability) -> dict:
     # Count affected apps
@@ -74,7 +76,12 @@ async def enrich_vulnerability(db: AsyncSession, vuln: Vulnerability) -> dict:
     }
 
 @router.get("/", response_model=List[VulnerabilityResponse])
-async def list_vulnerabilities(severity: Optional[str] = None, status: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+async def list_vulnerabilities(
+    severity: Optional[str] = None,
+    status: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     query = select(Vulnerability)
     if severity and severity.upper() != "ALL":
         query = query.filter(Vulnerability.severity == severity.lower())
@@ -85,18 +92,23 @@ async def list_vulnerabilities(severity: Optional[str] = None, status: Optional[
     return [await enrich_vulnerability(db, v) for v in vulns]
 
 @router.get("/{cve_id}", response_model=VulnerabilityResponse)
-async def get_vulnerability(cve_id: str, db: AsyncSession = Depends(get_db)):
+async def get_vulnerability(
+    cve_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(select(Vulnerability).filter((Vulnerability.cve_id == cve_id) | (Vulnerability.id == cve_id)))
     vuln = result.scalar_one_or_none()
-    if not vuln and (cve_id == "CVE-2024-1597" or cve_id.lower().startswith("cve-")):
-        first_res = await db.execute(select(Vulnerability).order_by(Vulnerability.published_at))
-        vuln = first_res.scalars().first()
     if not vuln:
         raise HTTPException(status_code=404, detail="Vulnerability not found")
     return await enrich_vulnerability(db, vuln)
 
 @router.get("/affected-applications/{cve_id}")
-async def get_affected_apps(cve_id: str, db: AsyncSession = Depends(get_db)):
+async def get_affected_apps(
+    cve_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(
         select(Application)
         .join(VulnerabilityMatch, VulnerabilityMatch.application_id == Application.id)
@@ -104,9 +116,6 @@ async def get_affected_apps(cve_id: str, db: AsyncSession = Depends(get_db)):
         .filter((Vulnerability.cve_id == cve_id) | (Vulnerability.id == cve_id))
     )
     apps = result.scalars().all()
-    if not apps and (cve_id == "CVE-2024-1597" or cve_id.lower().startswith("cve-")):
-        first_apps = await db.execute(select(Application).limit(2))
-        apps = first_apps.scalars().all()
     return [
         {
             "id": a.id,
@@ -119,7 +128,11 @@ async def get_affected_apps(cve_id: str, db: AsyncSession = Depends(get_db)):
     ]
 
 @router.post("/correlate")
-async def correlate_vulnerabilities(background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+async def correlate_vulnerabilities(
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("security_engineer", "admin", "owner")),
+):
     return {"message": "Correlation started", "status": "processing"}
 
 @router.patch("/{id}", response_model=VulnerabilityResponse)
@@ -133,13 +146,12 @@ async def update_status(
 ):
     result = await db.execute(select(Vulnerability).filter((Vulnerability.id == id) | (Vulnerability.cve_id == id)))
     vuln = result.scalar_one_or_none()
-    if not vuln and (id == "CVE-2024-1597" or id.lower().startswith("cve-")):
-        first_res = await db.execute(select(Vulnerability).order_by(Vulnerability.published_at))
-        vuln = first_res.scalars().first()
     if not vuln:
         raise HTTPException(status_code=404, detail="Vulnerability not found")
-    new_status = status or (payload.get("status") if payload else None) or "in_remediation"
-    vuln.status = new_status.lower()
+    new_status = (status or (payload.get("status") if payload else None) or "in_remediation").lower()
+    if new_status not in ALLOWED_VULN_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Invalid vulnerability status '{new_status}'")
+    vuln.status = new_status
     vuln.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(vuln)

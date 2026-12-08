@@ -13,7 +13,7 @@ from models.application import Application
 from models.vulnerability import Vulnerability, VulnerabilityMatch
 from models.user import User
 from schemas.pipeline import PipelineRunResponse
-from utils.auth import require_roles
+from utils.auth import require_roles, get_current_user
 from utils.audit import record_audit_log
 
 router = APIRouter()
@@ -229,7 +229,12 @@ async def simulate_pipeline_run(run_id: str, app_id: str):
         await session.commit()
 
 @router.get("/", response_model=List[PipelineRunResponse])
-async def list_pipelines(skip: int = 0, limit: int = 50, db: AsyncSession = Depends(get_db)):
+async def list_pipelines(
+    skip: int = 0,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(
         select(PipelineRun, Application.name.label("app_name"))
         .outerjoin(Application, Application.id == PipelineRun.application_id)
@@ -252,16 +257,10 @@ async def trigger_pipeline(
     if not app:
         app_res = await db.execute(select(Application).filter(Application.name == app_id))
         app = app_res.scalar_one_or_none()
-    if not app and app_id.startswith("app-"):
-        try:
-            idx = int(app_id.replace("app-", "")) - 1
-            all_apps = (await db.execute(select(Application).order_by(Application.created_at))).scalars().all()
-            if 0 <= idx < len(all_apps):
-                app = all_apps[idx]
-        except ValueError:
-            pass
-    target_id = app.id if app else app_id
-    app_name = app.name if app else app_id
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+    target_id = app.id
+    app_name = app.name
 
     initial_stages = create_initial_stages(active_index=0)
 
@@ -313,7 +312,11 @@ async def rerun_pipeline(
     return enrich_pipeline(run, app_name)
 
 @router.get("/{run_id}", response_model=PipelineRunResponse)
-async def get_pipeline_run(run_id: str, db: AsyncSession = Depends(get_db)):
+async def get_pipeline_run(
+    run_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(
         select(PipelineRun, Application.name.label("app_name"))
         .outerjoin(Application, Application.id == PipelineRun.application_id)
@@ -326,7 +329,11 @@ async def get_pipeline_run(run_id: str, db: AsyncSession = Depends(get_db)):
     return enrich_pipeline(run, app_name)
 
 @router.get("/history/{app_id}", response_model=List[PipelineRunResponse])
-async def get_pipeline_history(app_id: str, db: AsyncSession = Depends(get_db)):
+async def get_pipeline_history(
+    app_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     app_res = await db.execute(select(Application).filter(Application.id == app_id))
     app = app_res.scalar_one_or_none()
     app_name = app.name if app else app_id

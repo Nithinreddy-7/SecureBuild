@@ -1,30 +1,15 @@
-import os
-from fastapi import APIRouter, Request, Depends, HTTPException
+from fastapi import APIRouter, Request, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 from datetime import datetime
 
 from database import get_db
 from models.pipeline import PipelineRun
-from utils.auth import get_optional_user
+from utils.auth import verify_runner_or_auth
 from utils.audit import record_audit_log
 
 router = APIRouter()
-
-CONFIGURED_RUNNER_KEY = os.getenv("SECUREBUILD_API_KEY", "your_api_key_here")
-
-async def verify_runner_or_auth(request: Request, user = Depends(get_optional_user)):
-    auth_hdr = request.headers.get("authorization", "").replace("Bearer ", "").strip()
-    key_hdr = request.headers.get("x-securebuild-key", "").strip()
-
-    # Valid if matches configured pipeline runner key
-    if auth_hdr == CONFIGURED_RUNNER_KEY or key_hdr == CONFIGURED_RUNNER_KEY:
-        return "runner"
-    # Valid if caller has an authenticated user JWT session
-    if user:
-        return user.email
-    
-    raise HTTPException(status_code=401, detail="Authentication required: Provide a valid SECUREBUILD_API_KEY or Bearer token.")
 
 @router.post("/jenkins")
 async def jenkins_webhook(request: Request, caller = Depends(verify_runner_or_auth)):
@@ -56,12 +41,14 @@ async def pipeline_notify(request: Request, caller = Depends(verify_runner_or_au
             new_stages = []
             for s in run.stages:
                 if isinstance(s, dict):
-                    if s.get("name", "").lower() == stage_name.lower():
-                        s["status"] = "success" if status in ["completed", "success"] else "failed" if status in ["failed", "error"] else "running"
-                    new_stages.append(s)
+                    s_copy = dict(s)
+                    if s_copy.get("name", "").lower() == stage_name.lower():
+                        s_copy["status"] = "success" if status in ["completed", "success"] else "failed" if status in ["failed", "error"] else "running"
+                    new_stages.append(s_copy)
                 else:
                     new_stages.append(s)
             run.stages = new_stages
+            flag_modified(run, "stages")
             if stage_name.lower() in ["pipeline", "production deploy"] and status in ["success", "completed"]:
                 run.status = "success"
                 run.completed_at = datetime.utcnow()

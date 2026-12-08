@@ -9,6 +9,8 @@ from models.vulnerability import Vulnerability, VulnerabilityMatch
 from models.sbom import SBOM, SBOMComponent
 from models.scan import ScanResult
 from services.risk_service import RiskService
+from models.user import User
+from utils.auth import get_current_user
 
 router = APIRouter()
 
@@ -22,7 +24,10 @@ PORT_MAPPINGS = {
 }
 
 @router.get("/")
-async def get_attack_surface(db: AsyncSession = Depends(get_db)):
+async def get_attack_surface(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     apps_res = await db.execute(select(Application).filter(Application.status != "archived"))
     apps = apps_res.scalars().all()
 

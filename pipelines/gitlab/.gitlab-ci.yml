@@ -25,7 +25,7 @@ secret-scan:
   image: zricethezav/gitleaks:v$GITLEAKS_VERSION
   script:
     - gitleaks detect --source . -v --report-format json --report-path gitleaks-report.json
-    - curl -X POST $SECUREBUILD_API_URL/api/v1/scans/upload -H "Authorization:Bearer $SECUREBUILD_API_KEY" -F "tool=gitleaks" -F "build_id=$CI_PIPELINE_ID" -F "report=@gitleaks-report.json"
+    - curl -fsS -X POST "$SECUREBUILD_API_URL/api/v1/scans/upload" -H "Authorization: Bearer $SECUREBUILD_API_KEY" -F "tool=gitleaks" -F "build_id=$CI_PIPELINE_ID" -F "report=@gitleaks-report.json"
   artifacts:
     paths:
       - gitleaks-report.json
@@ -41,7 +41,7 @@ sbom-generation:
   image: anchore/syft:v$SYFT_VERSION
   script:
     - syft . -o cyclonedx-json > sbom.json
-    - curl -X POST $SECUREBUILD_API_URL/api/v1/scans/upload -H "Authorization:Bearer $SECUREBUILD_API_KEY" -F "tool=syft" -F "build_id=$CI_PIPELINE_ID" -F "report=@sbom.json"
+    - curl -fsS -X POST "$SECUREBUILD_API_URL/api/v1/scans/upload" -H "Authorization: Bearer $SECUREBUILD_API_KEY" -F "tool=syft" -F "build_id=$CI_PIPELINE_ID" -F "report=@sbom.json"
   artifacts:
     paths:
       - sbom.json
@@ -51,7 +51,7 @@ sast-scan:
   image: returntocorp/semgrep:$SEMGREP_VERSION
   script:
     - semgrep scan --config p/security-audit --json --output semgrep-report.json
-    - curl -X POST $SECUREBUILD_API_URL/api/v1/scans/upload -H "Authorization:Bearer $SECUREBUILD_API_KEY" -F "tool=semgrep" -F "build_id=$CI_PIPELINE_ID" -F "report=@semgrep-report.json"
+    - curl -fsS -X POST "$SECUREBUILD_API_URL/api/v1/scans/upload" -H "Authorization: Bearer $SECUREBUILD_API_KEY" -F "tool=semgrep" -F "build_id=$CI_PIPELINE_ID" -F "report=@semgrep-report.json"
   artifacts:
     paths:
       - semgrep-report.json
@@ -61,7 +61,7 @@ dependency-scan:
   image: anchore/grype:v$GRYPE_VERSION
   script:
     - grype sbom:sbom.json -o json > grype-report.json
-    - curl -X POST $SECUREBUILD_API_URL/api/v1/scans/upload -H "Authorization:Bearer $SECUREBUILD_API_KEY" -F "tool=grype" -F "build_id=$CI_PIPELINE_ID" -F "report=@grype-report.json"
+    - curl -fsS -X POST "$SECUREBUILD_API_URL/api/v1/scans/upload" -H "Authorization: Bearer $SECUREBUILD_API_KEY" -F "tool=grype" -F "build_id=$CI_PIPELINE_ID" -F "report=@grype-report.json"
   dependencies:
     - sbom-generation
   artifacts:
@@ -80,8 +80,8 @@ container-scan:
   stage: container-scan
   image: aquasec/trivy:$TRIVY_VERSION
   script:
-    - trivy image --format json --output trivy-report.json $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
-    - curl -X POST $SECUREBUILD_API_URL/api/v1/scans/upload -H "Authorization:Bearer $SECUREBUILD_API_KEY" -F "tool=trivy" -F "build_id=$CI_PIPELINE_ID" -F "report=@trivy-report.json"
+    - trivy image --format json --output trivy-report.json "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+    - curl -fsS -X POST "$SECUREBUILD_API_URL/api/v1/scans/upload" -H "Authorization: Bearer $SECUREBUILD_API_KEY" -F "tool=trivy" -F "build_id=$CI_PIPELINE_ID" -F "report=@trivy-report.json"
   artifacts:
     paths:
       - trivy-report.json
@@ -99,8 +99,8 @@ test-integration:
 security-gate:
   stage: security-gate
   script:
-    - gate_status=$(curl -s -H "Authorization:Bearer $SECUREBUILD_API_KEY" $SECUREBUILD_API_URL/api/v1/gates/evaluate?build_id=$CI_PIPELINE_ID)
-    - if [ "$gate_status" != "PASS" ]; then echo "Security gate failed"; exit 1; fi
+    - gate_status=$(curl -fsS -H "Authorization: Bearer $SECUREBUILD_API_KEY" "$SECUREBUILD_API_URL/api/v1/gates/evaluate?build_id=$CI_PIPELINE_ID")
+    - if [ "$gate_status" != "PASS" ]; then echo "Security gate failed ($gate_status)"; exit 1; fi
 
 deploy-staging:
   stage: deploy-staging

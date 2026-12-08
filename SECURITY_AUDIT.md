@@ -159,7 +159,24 @@ An automated regression test suite was executed against the patched codebase:
   PASSED: Social login privilege escalation blocked
   PASSED: Admission gate client-override bypass blocked
   ```
-- **Frontend Build Status:** Next.js 14.1.4 compiled with zero errors across all 21 routes.
+- **Frontend Build Status:** Next.js 15.5.29 compiled with zero errors across all 21 routes (`npm run build`).
+
+---
+
+## 🔒 Deep Audit & Second-Pass Hardening (December 2026)
+
+A deeper full-codebase audit across all routers, RBAC helpers, Next.js frontend auth flows, Docker Compose, and CI/CD pipeline templates resolved additional critical and high-risk issues:
+
+1. **RBAC Boolean Logic Inversion Fixed (`backend/utils/auth.py`):** Replaced `user.role not in roles and "owner" not in roles and user.role != "owner"` with `user.role != "owner" and user.role not in roles`, closing a privilege bypass across all `"owner"`-protected routes. Also enforced `HS256` JWT header validation, numeric `exp` validation, and active-user checks.
+2. **Self-Registration Escalation Blocked (`backend/routers/auth.py`, `frontend/src/app/login/page.tsx`):** `POST /api/v1/auth/register` now ignores client-supplied `role` values, enforces minimum password length (`>= 8`), and assigns least-privilege `viewer` by default.
+3. **OAuth Verification Hardened (`backend/routers/auth.py`):** `/social-login` now validates Google ID tokens and GitHub verified emails upstream with no unverified or dummy-token bypass.
+4. **Removed Placeholder Runner Keys & Demo Passwords:** Centralized `verify_runner_or_auth` in `backend/utils/auth.py` using constant-time `hmac.compare_digest()`, rejecting empty/placeholder `"your_api_key_here"` keys; removed hardcoded `"admin123456"` auto-seeding, static `"temporaryPassword123!"` invite secrets, and frontend offline `owner` fallback sessions.
+5. **Authenticated Read/Trigger Surface & Fail-Closed Gates:** Protected all read, monitoring, scan, SBOM, attack surface, integration, pipeline, and audit routes with authentication/RBAC; updated `/api/v1/gates/evaluate` to fail closed on unresolved targets and check active `PolicyRule` and DB SBOM licenses.
+6. **Upload Bounds, Secret Hygiene & CI/CD Hardening:** Capped `/scans/upload` at 10 MB (`HTTP 413`), replaced plaintext `Integration.config` token storage with HMAC digests + URL validation, eliminated fallback CVE mutation bugs, upgraded `next` from `14.1.4` to `15.5.29` with security headers in `frontend/next.config.js`, and hardened Jenkins Groovy `withEnv` / GitLab CI / `docker-compose.yml`.
+
+### Follow-Up Regression Verification
+- **Test Suite:** `backend/tests/test_security_hardening.py` (`backend/venv/bin/python backend/tests/test_security_hardening.py`) — **9/9 tests passed**.
+- **Frontend Production Build:** `cd frontend && npm run build` — **Next.js 15.5.29 compiled and generated 21/21 routes cleanly**.
 
 ---
 

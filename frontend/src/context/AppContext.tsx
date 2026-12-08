@@ -42,7 +42,7 @@ interface AppContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isAuthLoading: boolean;
-  login: (email: string, password?: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
   socialLogin: (provider: 'google' | 'github', email: string, name: string, avatar?: string) => Promise<void>;
   register: (email: string, name: string, password: string, role?: string) => Promise<void>;
   logout: () => void;
@@ -159,7 +159,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               id: profile.id,
               name: profile.name,
               email: profile.email,
-              role: profile.role || 'owner',
+              role: profile.role || 'viewer',
               organization: profile.organization || 'Acme Global Infrastructure',
               avatar: profile.avatar || 'US',
               twoFactorEnabled: profile.two_factor_enabled ?? true,
@@ -235,7 +235,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 4500);
   }, []);
 
-  const login = async (email: string, password = 'admin123456') => {
+  const login = async (email: string, password: string) => {
     try {
       const res = await api.login(email, password);
       if (res && res.user) {
@@ -243,7 +243,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           id: res.user.id,
           name: res.user.name,
           email: res.user.email,
-          role: res.user.role || 'security_engineer',
+          role: res.user.role || 'viewer',
           organization: res.user.organization || 'Acme Global Infrastructure',
           avatar: res.user.avatar || 'US',
           twoFactorEnabled: res.user.two_factor_enabled ?? true,
@@ -254,29 +254,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(`Welcome back, ${profile.name}!`, 'success');
         return;
       }
+      throw new Error('Authentication failed');
     } catch (err: any) {
-      if (err.status) {
-        showToast(err.message || 'Invalid credentials', 'error');
-        throw err;
-      }
-      // Local fallback only if offline / backend unreachable
-      const initials = email.split('@')[0].replace(/[^a-zA-Z]/g, '').slice(0, 2).toUpperCase() || 'US';
-      const name = email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-      const fallbackUser: UserProfile = {
-        id: `usr_${Date.now().toString(36)}`,
-        name,
-        email,
-        role: 'owner',
-        organization: 'Acme Global Infrastructure',
-        avatar: initials,
-        twoFactorEnabled: true,
-      };
-      const token = `sb_token_${btoa(email)}_${Date.now()}`;
-      localStorage.setItem('securebuild_token', token);
-      localStorage.setItem('securebuild_user', JSON.stringify(fallbackUser));
-      setUser(fallbackUser);
-      setIsAuthenticated(true);
-      showToast(`Welcome, ${name}! (Offline mode)`, 'info');
+      showToast(err?.message || 'Authentication service unavailable', 'error');
+      throw err;
     }
   };
 
@@ -288,7 +269,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           id: res.user.id,
           name: res.user.name,
           email: res.user.email,
-          role: res.user.role || 'owner',
+          role: res.user.role || 'viewer',
           organization: res.user.organization || 'Acme Global Infrastructure',
           avatar: res.user.avatar || 'US',
           twoFactorEnabled: res.user.two_factor_enabled ?? true,
@@ -299,7 +280,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(`Welcome, ${profile.name}! Signed in with ${provider === 'google' ? 'Google' : 'GitHub'}.`, 'success');
       }
     } catch (err: any) {
-      showToast('Authentication failed. Please try again.', 'error');
+      showToast(err?.message || 'Authentication failed. Please try again.', 'error');
       throw err;
     }
   };

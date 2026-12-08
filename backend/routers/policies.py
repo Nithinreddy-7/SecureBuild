@@ -88,7 +88,10 @@ DEFAULT_POLICIES = [
 ]
 
 @router.get("/")
-async def list_policies(db: AsyncSession = Depends(get_db)):
+async def list_policies(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(select(PolicyRule))
     rules = result.scalars().all()
 
@@ -141,7 +144,7 @@ async def toggle_policy(
     return rule
 
 @router.get("/rego")
-async def get_raw_rego():
+async def get_raw_rego(current_user: User = Depends(get_current_user)):
     rego_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "..", "policies", "security-gates.rego")
     if os.path.exists(rego_path):
         with open(rego_path, "r", encoding="utf-8") as f:

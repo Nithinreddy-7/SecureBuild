@@ -86,7 +86,10 @@ async def enrich_workflow(db: AsyncSession, rem: RemediationWorkflow) -> dict:
     }
 
 @router.get("/", response_model=List[RemediationWorkflowResponse])
-async def list_remediations(db: AsyncSession = Depends(get_db)):
+async def list_remediations(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(select(RemediationWorkflow).order_by(desc(RemediationWorkflow.created_at)))
     workflows = result.scalars().all()
     return [await enrich_workflow(db, w) for w in workflows]
@@ -98,6 +101,13 @@ async def initiate_remediation(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles("developer", "security_engineer", "admin", "owner"))
 ):
+    app_res = await db.execute(select(Application).filter(Application.id == app_id))
+    if not app_res.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Application not found")
+    match_res = await db.execute(select(VulnerabilityMatch).filter(VulnerabilityMatch.id == match_id))
+    if not match_res.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Vulnerability match not found")
+
     workflow = await RemediationService.create_workflow(db, match_id, app_id)
     await record_audit_log(
         db,
@@ -112,19 +122,14 @@ async def initiate_remediation(
 
 async def _resolve_remediation(id: str, db: AsyncSession):
     result = await db.execute(select(RemediationWorkflow).filter(RemediationWorkflow.id == id))
-    workflow = result.scalar_one_or_none()
-    if not workflow and id.startswith("rem-"):
-        try:
-            idx = int(id.replace("rem-", "")) - 1
-            all_rems = (await db.execute(select(RemediationWorkflow).order_by(RemediationWorkflow.created_at))).scalars().all()
-            if 0 <= idx < len(all_rems):
-                workflow = all_rems[idx]
-        except ValueError:
-            pass
-    return workflow
+    return result.scalar_one_or_none()
 
 @router.get("/{id}", response_model=RemediationWorkflowResponse)
-async def get_remediation(id: str, db: AsyncSession = Depends(get_db)):
+async def get_remediation(
+    id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     workflow = await _resolve_remediation(id, db)
     if not workflow:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -185,5 +190,8 @@ async def reject_remediation(
     return {"message": "Remediation rejected", "status": "Rejected", "id": workflow.id}
 
 @router.get("/stats/overview")
-async def get_remediation_stats(db: AsyncSession = Depends(get_db)):
+async def get_remediation_stats(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     return await RemediationService.get_remediation_stats(db)

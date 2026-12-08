@@ -9,12 +9,17 @@ from database import get_db
 from models.application import Application
 from models.scan import ScanResult
 from models.vulnerability import Vulnerability
+from models.user import User
 from utils.audit import record_audit_log
+from utils.auth import get_current_user, require_roles
 
 router = APIRouter()
 
 @router.get("/status")
-async def get_monitoring_status(db: AsyncSession = Depends(get_db)):
+async def get_monitoring_status(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     # Query latest scan across all apps
     latest_scan_res = await db.execute(
         select(ScanResult).order_by(desc(ScanResult.completed_at)).limit(1)
@@ -95,7 +100,10 @@ async def get_monitoring_status(db: AsyncSession = Depends(get_db)):
     }
 
 @router.post("/sync-advisories")
-async def trigger_advisory_sync(db: AsyncSession = Depends(get_db)):
+async def trigger_advisory_sync(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("security_engineer", "admin", "owner")),
+):
     # Test real query to OSV API for postgresql-client
     synced_records = 0
     try:
@@ -114,7 +122,8 @@ async def trigger_advisory_sync(db: AsyncSession = Depends(get_db)):
         db,
         "ADVISORY_FEED_SYNC",
         "threat_intelligence",
-        actor_email="system@securebuild.io",
+        actor_email=current_user.email,
+        actor_name=current_user.name,
         resource_id="osv_nvd",
         details={"synced_records": max(synced_records, 1), "source": "OSV.dev + NVD"}
     )

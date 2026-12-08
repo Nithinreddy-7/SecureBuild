@@ -1,5 +1,8 @@
 import os
+import time
 import secrets
+from collections import defaultdict, deque
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
@@ -10,6 +13,7 @@ from datetime import datetime
 from database import get_db
 from models.user import User
 from utils.auth import (
+    ALLOWED_ROLES,
     hash_password,
     verify_password,
     create_access_token,
@@ -20,6 +24,24 @@ from utils.auth import (
 from utils.audit import record_audit_log
 
 router = APIRouter()
+
+_AUTH_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
+_DUMMY_HASH = hash_password("dummy-timing-constant-placeholder")
+
+
+def _enforce_auth_rate_limit(client_ip: str) -> None:
+    """Bounded per-IP sliding-window rate limit for auth endpoints."""
+    limit = int(os.getenv("AUTH_RATE_LIMIT_PER_MIN", "60"))
+    now = time.time()
+    cutoff = now - 60.0
+    if len(_AUTH_ATTEMPTS) > 10000:
+        _AUTH_ATTEMPTS.clear()
+    bucket = _AUTH_ATTEMPTS[client_ip]
+    while bucket and bucket[0] < cutoff:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        raise HTTPException(status_code=429, detail="Too many authentication attempts. Please try again later.")
+    bucket.append(now)
 
 class LoginRequest(BaseModel):
     email: str
@@ -68,18 +90,22 @@ class RoleUpdateRequest(BaseModel):
 @router.post("/login", response_model=AuthResponse)
 async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
     ip = request.client.host if request.client else "127.0.0.1"
-    result = await db.execute(select(User).filter(User.email == req.email))
+    _enforce_auth_rate_limit(ip)
+    normalized_email = req.email.strip().lower()
+
+    result = await db.execute(select(User).filter(User.email == normalized_email))
     user = result.scalar_one_or_none()
 
-    if not user:
-        await record_audit_log(db, "AUTH_LOGIN_FAILED", "user", actor_email=req.email, status="FAILED", ip_address=ip)
+    if not user or not user.is_active:
+        verify_password(req.password, _DUMMY_HASH)
+        await record_audit_log(db, "AUTH_LOGIN_FAILED", "user", actor_email=normalized_email, status="FAILED", ip_address=ip)
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     # Secure password verification against PBKDF2 hash
     password_valid = verify_password(req.password, user.hashed_password)
 
     if not password_valid:
-        await record_audit_log(db, "AUTH_LOGIN_FAILED", "user", actor_email=req.email, status="FAILED", ip_address=ip)
+        await record_audit_log(db, "AUTH_LOGIN_FAILED", "user", actor_email=normalized_email, status="FAILED", ip_address=ip)
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     user.last_login_at = datetime.utcnow()
@@ -94,50 +120,103 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
         "user": user
     }
 
+
+async def _verify_oauth_identity(provider: str, token: Optional[str], expected_email: str) -> str:
+    """Cryptographically/upstream verify OAuth tokens; never trust client-supplied email alone."""
+    if not token or not token.strip():
+        raise HTTPException(
+            status_code=401,
+            detail=f"OAuth verification token required for {provider} authentication."
+        )
+    provider_norm = provider.strip().lower()
+    clean_token = token.strip()
+
+    if provider_norm == "google":
+        expected_client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+        if not expected_client_id:
+            raise HTTPException(
+                status_code=501,
+                detail="Google OAuth is not configured on this server (missing GOOGLE_CLIENT_ID)."
+            )
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(
+                    "https://oauth2.googleapis.com/tokeninfo",
+                    params={"id_token": clean_token},
+                )
+        except httpx.HTTPError:
+            raise HTTPException(status_code=503, detail="Unable to reach Google OAuth verification service.")
+        if resp.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid Google OAuth token.")
+        claims = resp.json()
+        verified_email = str(claims.get("email", "")).strip().lower()
+        email_verified = str(claims.get("email_verified", "")).lower() == "true" or claims.get("email_verified") is True
+        if claims.get("aud") != expected_client_id or not email_verified or not verified_email:
+            raise HTTPException(status_code=401, detail="Google OAuth token failed audience or email verification.")
+        if expected_email and verified_email != expected_email:
+            raise HTTPException(status_code=401, detail="Verified OAuth email does not match request.")
+        return verified_email
+
+    if provider_norm == "github":
+        github_client_id = os.getenv("GITHUB_CLIENT_ID", "").strip()
+        if not github_client_id:
+            raise HTTPException(
+                status_code=501,
+                detail="GitHub OAuth is not configured on this server (missing GITHUB_CLIENT_ID)."
+            )
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                emails_resp = await client.get(
+                    "https://api.github.com/user/emails",
+                    headers={
+                        "Authorization": f"Bearer {clean_token}",
+                        "Accept": "application/vnd.github+json",
+                    },
+                )
+        except httpx.HTTPError:
+            raise HTTPException(status_code=503, detail="Unable to reach GitHub OAuth verification service.")
+        if emails_resp.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid GitHub OAuth token.")
+        emails_data = emails_resp.json()
+        verified_emails = {
+            str(entry.get("email", "")).strip().lower()
+            for entry in emails_data
+            if isinstance(entry, dict) and entry.get("verified")
+        }
+        if not verified_emails:
+            raise HTTPException(status_code=401, detail="No verified email found for GitHub account.")
+        if expected_email and expected_email not in verified_emails:
+            raise HTTPException(status_code=401, detail="Verified GitHub email does not match request.")
+        return expected_email or next(iter(verified_emails))
+
+    raise HTTPException(status_code=400, detail="Unsupported OAuth provider.")
+
+
 @router.post("/social-login", response_model=AuthResponse)
 async def social_login(req: SocialLoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
     ip = request.client.host if request.client else "127.0.0.1"
+    _enforce_auth_rate_limit(ip)
+    normalized_email = req.email.strip().lower()
 
-    # In production, require cryptographic verification of the OAuth id_token
-    is_prod = os.getenv("ENV") == "production"
-    if is_prod and not req.id_token:
-        raise HTTPException(
-            status_code=400,
-            detail=f"OAuth verification token required for {req.provider} authentication in production."
-        )
+    verified_email = await _verify_oauth_identity(req.provider, req.id_token, normalized_email)
 
-    result = await db.execute(select(User).filter(User.email == req.email))
+    result = await db.execute(select(User).filter(User.email == verified_email))
     user = result.scalar_one_or_none()
 
-    # Never allow unverified social login to take over existing privileged administrative accounts
-    if user and user.role in ["owner", "admin"] and not req.id_token:
-        await record_audit_log(
-            db,
-            f"AUTH_{req.provider.upper()}_TAKEOVER_BLOCKED",
-            "user",
-            actor_email=req.email,
-            status="BLOCKED",
-            details={"reason": "Attempted takeover of administrative account via unverified social login"},
-            ip_address=ip
-        )
-        raise HTTPException(
-            status_code=403,
-            detail="Administrative accounts cannot be accessed via unverified social login. Please use standard credentials."
-        )
+    if user and not user.is_active:
+        raise HTTPException(status_code=403, detail="User account is disabled")
 
     initials = "".join([part[0].upper() for part in req.name.split()[:2]]) or "US"
     avatar_val = req.avatar or initials
 
     if not user:
         random_pwd = secrets.token_hex(32)
-        # Never allow client to grant itself "owner" or "admin" on initial registration
-        assigned_role = "developer" if req.role in ["owner", "admin"] else (req.role or "developer")
         user = User(
-            email=req.email,
-            name=req.name,
+            email=verified_email,
+            name=req.name.strip() or verified_email.split("@")[0],
             hashed_password=hash_password(random_pwd),
-            role=assigned_role,
-            organization=req.organization or "Acme Global Infrastructure",
+            role="viewer",  # Strict least-privilege for newly provisioned OAuth accounts
+            organization="Acme Global Infrastructure",
             avatar=avatar_val,
             two_factor_enabled=True
         )
@@ -147,10 +226,6 @@ async def social_login(req: SocialLoginRequest, request: Request, db: AsyncSessi
         action_name = f"AUTH_{req.provider.upper()}_REGISTER_SUCCESS"
     else:
         user.last_login_at = datetime.utcnow()
-        if req.name and user.name != req.name:
-            user.name = req.name
-        if req.avatar and not user.avatar:
-            user.avatar = req.avatar
         await db.commit()
         action_name = f"AUTH_{req.provider.upper()}_LOGIN_SUCCESS"
 
@@ -175,17 +250,23 @@ async def social_login(req: SocialLoginRequest, request: Request, db: AsyncSessi
 @router.post("/register", response_model=AuthResponse)
 async def register(req: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db)):
     ip = request.client.host if request.client else "127.0.0.1"
-    existing = await db.execute(select(User).filter(User.email == req.email))
+    _enforce_auth_rate_limit(ip)
+    normalized_email = req.email.strip().lower()
+
+    if len(req.password or "") < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+
+    existing = await db.execute(select(User).filter(User.email == normalized_email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="User with this email already exists")
 
     initials = "".join([part[0].upper() for part in req.name.split()[:2]]) or "US"
     user = User(
-        email=req.email,
-        name=req.name,
+        email=normalized_email,
+        name=req.name.strip(),
         hashed_password=hash_password(req.password),
-        role=req.role or "developer",
-        organization=req.organization or "Acme Global Infrastructure",
+        role="viewer",  # Never trust client-supplied role during self-registration
+        organization="Acme Global Infrastructure",
         avatar=initials,
         two_factor_enabled=True
     )
@@ -222,19 +303,7 @@ async def list_team_members(
     current_user: User = Depends(get_current_user)
 ):
     result = await db.execute(select(User).order_by(desc(User.created_at)))
-    users = result.scalars().all()
-    if not users:
-        # Seed initial team members if empty
-        seed_users = [
-            User(email="sarah.chen@securebuild.io", name="Sarah Chen", hashed_password=hash_password("admin123456"), role="admin", avatar="SC"),
-            User(email="marcus.vance@securebuild.io", name="Marcus Vance", hashed_password=hash_password("admin123456"), role="security_engineer", avatar="MV"),
-            User(email="elena.rostova@securebuild.io", name="Elena Rostova", hashed_password=hash_password("admin123456"), role="developer", avatar="ER"),
-            User(email="david.kim@securebuild.io", name="David Kim", hashed_password=hash_password("admin123456"), role="viewer", avatar="DK"),
-        ]
-        db.add_all(seed_users)
-        await db.commit()
-        users = seed_users
-    return users
+    return result.scalars().all()
 
 @router.post("/team/invite", response_model=UserResponse)
 async def invite_team_member(
@@ -242,18 +311,22 @@ async def invite_team_member(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "owner"))
 ):
+    if req.role not in ALLOWED_ROLES:
+        raise HTTPException(status_code=400, detail=f"Invalid role '{req.role}'")
     if req.role == "owner" and current_user.role != "owner":
         raise HTTPException(status_code=403, detail="Only organization owners can invite new owners")
 
-    existing = await db.execute(select(User).filter(User.email == req.email))
+    normalized_email = req.email.strip().lower()
+    existing = await db.execute(select(User).filter(User.email == normalized_email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Team member with this email already exists")
 
     initials = "".join([part[0].upper() for part in req.name.split()[:2]]) or "TM"
+    random_invite_secret = secrets.token_urlsafe(32)
     user = User(
-        email=req.email,
-        name=req.name,
-        hashed_password=hash_password("temporaryPassword123!"),
+        email=normalized_email,
+        name=req.name.strip(),
+        hashed_password=hash_password(random_invite_secret),
         role=req.role,
         organization="Acme Global Infrastructure",
         avatar=initials,
@@ -269,7 +342,7 @@ async def invite_team_member(
         "user",
         actor_email=current_user.email,
         resource_id=user.id,
-        details={"invited_email": req.email, "role": req.role}
+        details={"invited_email": normalized_email, "role": req.role}
     )
     return user
 
@@ -300,6 +373,9 @@ async def update_member_role(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "owner"))
 ):
+    if req.role not in ALLOWED_ROLES:
+        raise HTTPException(status_code=400, detail=f"Invalid role '{req.role}'")
+
     result = await db.execute(select(User).filter(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:

@@ -78,7 +78,12 @@ async def enrich_application(db: AsyncSession, app: Application) -> Dict[str, An
     }
 
 @router.get("/", response_model=List[ApplicationResponse])
-async def list_applications(skip: int = 0, limit: int = 100, db: AsyncSession = Depends(get_db)):
+async def list_applications(
+    skip: int = 0,
+    limit: int = 100,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(select(Application).filter(Application.status != "archived").offset(skip).limit(limit))
     apps = result.scalars().all()
     enriched = [await enrich_application(db, app) for app in apps]
@@ -106,20 +111,16 @@ async def create_application(
     return await enrich_application(db, db_app)
 
 @router.get("/{id}", response_model=ApplicationResponse)
-async def get_application(id: str, db: AsyncSession = Depends(get_db)):
+async def get_application(
+    id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(select(Application).filter(Application.id == id))
     app = result.scalar_one_or_none()
     if not app:
         res_name = await db.execute(select(Application).filter(Application.name == id))
         app = res_name.scalar_one_or_none()
-    if not app and id.startswith("app-"):
-        try:
-            idx = int(id.replace("app-", "")) - 1
-            all_apps = (await db.execute(select(Application).order_by(Application.created_at))).scalars().all()
-            if 0 <= idx < len(all_apps):
-                app = all_apps[idx]
-        except ValueError:
-            pass
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
     return await enrich_application(db, app)
@@ -175,6 +176,10 @@ async def archive_application(
     return {"message": "Application archived successfully", "id": id}
 
 @router.get("/{id}/risk-score")
-async def get_risk_score(id: str, db: AsyncSession = Depends(get_db)):
+async def get_risk_score(
+    id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     score = await RiskService.calculate_risk_score(db, id)
     return {"application_id": id, "risk_score": score, "riskScore": score}

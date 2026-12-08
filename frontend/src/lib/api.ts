@@ -105,58 +105,25 @@ export const api = {
     return data;
   },
 
-  async socialLogin(provider: 'google' | 'github', email: string, name: string, avatar?: string): Promise<any> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/auth/social-login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, email, name, avatar }),
-        signal: AbortSignal.timeout(6000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (typeof window !== 'undefined') {
-          if (data.token) localStorage.setItem('securebuild_token', data.token);
-          if (data.user) localStorage.setItem('securebuild_user', JSON.stringify(data.user));
-        }
-        return data;
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        const err: any = new Error(errData.detail || 'Social authentication failed');
-        err.status = res.status;
-        throw err;
-      }
-    } catch (err: any) {
-      if (err.status) {
-        throw err;
-      }
-      // Fallback for offline mode when backend is unreachable
+  async socialLogin(provider: 'google' | 'github', email: string, name: string, avatar?: string, idToken?: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/auth/social-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider, email, name, avatar, id_token: idToken }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.detail || 'Social authentication failed');
+      err.status = res.status;
+      throw err;
     }
-
-    // Resilient offline fallback session
-    const initials = name
-      .split(' ')
-      .map(p => p[0])
-      .join('')
-      .slice(0, 2)
-      .toUpperCase() || 'US';
-
-    const fallbackUser = {
-      id: `usr_${Date.now().toString(36)}`,
-      name,
-      email,
-      role: 'owner',
-      organization: 'Enterprise Cloud Infrastructure',
-      avatar: avatar || initials,
-      two_factor_enabled: true,
-      created_at: new Date().toISOString(),
-    };
-    const fallbackToken = `sb_token_${btoa(email)}_${Date.now()}`;
+    const data = await res.json();
     if (typeof window !== 'undefined') {
-      localStorage.setItem('securebuild_token', fallbackToken);
-      localStorage.setItem('securebuild_user', JSON.stringify(fallbackUser));
+      if (data.token) localStorage.setItem('securebuild_token', data.token);
+      if (data.user) localStorage.setItem('securebuild_user', JSON.stringify(data.user));
     }
-    return { token: fallbackToken, user: fallbackUser };
+    return data;
   },
 
   async getMe(): Promise<any> {
@@ -187,16 +154,7 @@ export const api = {
         return user;
       }
     } catch {
-      // Offline fallback: check cached user from localStorage
-    }
-
-    if (typeof window !== 'undefined') {
-      const cached = localStorage.getItem('securebuild_user');
-      if (cached) {
-        try {
-          return JSON.parse(cached);
-        } catch {}
-      }
+      return null;
     }
     return null;
   },
@@ -246,6 +204,7 @@ export const api = {
       method: 'DELETE',
       headers: { ...getAuthHeader() },
     });
+    if (!res.ok) throw new Error('Remove team member failed');
     return await res.json();
   },
 
@@ -255,6 +214,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify({ role }),
     });
+    if (!res.ok) throw new Error('Role update failed');
     return await res.json();
   },
 

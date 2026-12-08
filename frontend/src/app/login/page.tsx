@@ -32,7 +32,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [name, setName] = useState('');
-  const [role, setRole] = useState('owner');
+  const [role] = useState('viewer');
   const [organization, setOrganization] = useState('Acme Global Infrastructure');
   const [rememberMe, setRememberMe] = useState(true);
 
@@ -53,15 +53,15 @@ export default function LoginPage() {
   // Handle Standard Sign In
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) {
-      setError('Please provide your enterprise email address.');
+    if (!email || !password) {
+      setError('Please provide your enterprise email address and password.');
       return;
     }
     setLoading(true);
     setError(null);
 
     try {
-      await login(email, password || 'admin123456');
+      await login(email, password);
       router.push('/dashboard');
     } catch (err: any) {
       setError(err?.message || 'Authentication failed. Please check your credentials.');
@@ -305,7 +305,8 @@ export default function LoginPage() {
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                   <input
                     type="password"
-                    placeholder="••••••••••••"
+                    required
+                    placeholder="Enter your password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-colors"
@@ -379,18 +380,11 @@ export default function LoginPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Role
+                    Assigned Role
                   </label>
-                  <select
-                    value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  >
-                    <option value="owner">Owner / SecOps Lead</option>
-                    <option value="security_engineer">Security Engineer</option>
-                    <option value="admin">Administrator</option>
-                    <option value="developer">Developer</option>
-                  </select>
+                  <div className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-mono">
+                    Viewer (Least Privilege)
+                  </div>
                 </div>
 
                 <div>

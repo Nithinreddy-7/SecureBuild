@@ -266,7 +266,7 @@ export function Sidebar() {
                 </div>
                 <div className="mt-0.5">
                   <span className="text-[9px] font-mono px-1 py-0.2 rounded font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 capitalize">
-                    {user?.role || 'owner'}
+                    {user?.role || 'viewer'}
                   </span>
                 </div>
               </div>
@@ -286,7 +286,7 @@ export function Sidebar() {
           <div className="flex flex-col items-center py-1">
             <Link
               href="/settings"
-              title={`${user?.name || 'User'} (${user?.role || 'owner'})`}
+              title={`${user?.name || 'User'} (${user?.role || 'viewer'})`}
               className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-xs hover:ring-2 hover:ring-emerald-400 transition-all"
             >
               {user?.avatar || (user?.name ? user.name.slice(0, 2).toUpperCase() : 'US')}

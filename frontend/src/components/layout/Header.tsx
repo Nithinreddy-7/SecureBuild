@@ -258,7 +258,7 @@ export function Header() {
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user?.email || 'security@securebuild.io'}</div>
                 <div className="mt-1.5">
                   <span className="text-[10px] font-mono px-1.5 py-0.2 rounded font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 capitalize">
-                    {user?.role || 'owner'}
+                    {user?.role || 'viewer'}
                   </span>
                 </div>
               </div>

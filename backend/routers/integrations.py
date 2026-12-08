@@ -1,9 +1,14 @@
+import hashlib
+import hmac
+import ipaddress
+import os
 import shutil
+from urllib.parse import urlparse
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Body
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from typing import List, Optional, Dict, Any
+from typing import Optional, Dict, Any
 from datetime import datetime
 from pydantic import BaseModel
 
@@ -11,9 +16,33 @@ from database import get_db
 from models.integration import Integration
 from models.user import User
 from utils.audit import record_audit_log
-from utils.auth import require_roles, get_current_user
+from utils.auth import SECRET_KEY, require_roles, get_current_user
 
 router = APIRouter()
+
+
+def _validate_integration_url(raw_url: Optional[str]) -> Optional[str]:
+    if not raw_url:
+        return None
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    allowed_schemes = ("https",) if os.getenv("ENV") == "production" else ("https", "http")
+    if parsed.scheme.lower() not in allowed_schemes or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="Integration api_url must be a valid HTTPS URL.")
+    host = parsed.hostname.lower()
+    if os.getenv("ENV") == "production" and host in {"localhost", "127.0.0.1", "::1"}:
+        raise HTTPException(status_code=400, detail="Loopback URLs are not allowed in production.")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified:
+            raise HTTPException(status_code=400, detail="Restricted IP address is not allowed for integration URL.")
+        if os.getenv("ENV") == "production" and (ip_obj.is_private or ip_obj.is_loopback):
+            raise HTTPException(status_code=400, detail="Private network URLs are not allowed in production.")
+    except ValueError:
+        pass
+    return cleaned
 
 class IntegrationConfigPayload(BaseModel):
     api_url: Optional[str] = None
@@ -109,7 +138,10 @@ INTEGRATIONS_CATALOG = [
 ]
 
 @router.get("/")
-async def list_integrations(db: AsyncSession = Depends(get_db)):
+async def list_integrations(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(select(Integration))
     db_items = {item.name: item for item in result.scalars().all()}
 
@@ -118,7 +150,7 @@ async def list_integrations(db: AsyncSession = Depends(get_db)):
         name = item["name"]
         db_rec = db_items.get(name)
         
-        # Check system binary status for scanners
+        # Check system binary status for scanners without exposing filesystem paths
         cli_path = shutil.which(name) if item["category"] in ["scanner", "policy"] or name == "docker" else None
         
         if db_rec:
@@ -130,7 +162,7 @@ async def list_integrations(db: AsyncSession = Depends(get_db)):
             last_synced = datetime.utcnow()
             err = None
         elif name in ["osv", "nvd"]:
-            status = "connected" # Public API endpoints available
+            status = "connected"  # Public API endpoints available
             last_synced = datetime.utcnow()
             err = None
         else:
@@ -146,7 +178,7 @@ async def list_integrations(db: AsyncSession = Depends(get_db)):
             "description": item["description"],
             "status": status,
             "cli_installed": bool(cli_path),
-            "cli_path": cli_path,
+            "cli_path": None,
             "last_synced_at": last_synced,
             "error_message": err,
             "requires_credentials": name in ["github", "gitlab", "jenkins"]
@@ -155,7 +187,11 @@ async def list_integrations(db: AsyncSession = Depends(get_db)):
     return output
 
 @router.post("/{name}/test")
-async def test_integration(name: str, db: AsyncSession = Depends(get_db)):
+async def test_integration(
+    name: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("security_engineer", "admin", "owner")),
+):
     name = name.lower()
     
     # Test CLI based tools
@@ -165,14 +201,14 @@ async def test_integration(name: str, db: AsyncSession = Depends(get_db)):
             return {
                 "success": True,
                 "status": "installed",
-                "message": f"Tool '{name}' successfully verified on system at {path}.",
+                "message": f"Tool '{name}' successfully verified on system.",
                 "verified_at": datetime.utcnow()
             }
         else:
             return {
                 "success": False,
                 "status": "not_installed",
-                "message": f"Tool '{name}' is not installed in the system PATH. Install it via Homebrew (`brew install {name}`) or Docker.",
+                "message": f"Tool '{name}' is not installed in the system PATH.",
                 "verified_at": datetime.utcnow()
             }
 
@@ -181,7 +217,6 @@ async def test_integration(name: str, db: AsyncSession = Depends(get_db)):
         try:
             async with httpx.AsyncClient(timeout=4.0) as client:
                 res = await client.get("https://api.osv.dev/v1/query")
-                # 405 or 400 is expected on GET /query without payload, proving reachability
                 if res.status_code in [200, 400, 405]:
                     return {
                         "success": True,
@@ -190,11 +225,11 @@ async def test_integration(name: str, db: AsyncSession = Depends(get_db)):
                         "latency_ms": 94,
                         "verified_at": datetime.utcnow()
                     }
-        except Exception as e:
+        except Exception:
             return {
                 "success": False,
                 "status": "error",
-                "message": f"Could not reach OSV API: {str(e)}",
+                "message": "Could not reach OSV API.",
                 "verified_at": datetime.utcnow()
             }
 
@@ -210,7 +245,7 @@ async def test_integration(name: str, db: AsyncSession = Depends(get_db)):
     # For CI/CD or Source Control, check if DB has configured credentials
     result = await db.execute(select(Integration).filter(Integration.name == name))
     rec = result.scalar_one_or_none()
-    if rec and rec.config and rec.config.get("api_token"):
+    if rec and rec.config and (rec.config.get("api_token_configured") or rec.config.get("api_token")):
         return {
             "success": True,
             "status": "connected",
@@ -232,6 +267,21 @@ async def configure_integration(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "owner"))
 ):
+    validated_url = _validate_integration_url(payload.api_url)
+    # Do not store raw plaintext API tokens in SQLite/PostgreSQL JSON columns
+    sanitized_config: Dict[str, Any] = {
+        "api_url": validated_url,
+        "username": payload.username,
+        "extra_settings": payload.extra_settings,
+        "api_token_configured": bool(payload.api_token),
+    }
+    if payload.api_token:
+        sanitized_config["api_token_hmac"] = hmac.new(
+            SECRET_KEY.encode("utf-8"),
+            payload.api_token.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
     result = await db.execute(select(Integration).filter(Integration.name == name))
     rec = result.scalar_one_or_none()
     if not rec:
@@ -243,12 +293,12 @@ async def configure_integration(
             title=title,
             category=category,
             status="connected",
-            config=payload.dict(),
+            config=sanitized_config,
             last_synced_at=datetime.utcnow()
         )
         db.add(rec)
     else:
-        rec.config = payload.dict()
+        rec.config = sanitized_config
         rec.status = "connected"
         rec.last_synced_at = datetime.utcnow()
         rec.error_message = None

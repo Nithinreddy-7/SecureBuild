@@ -8,7 +8,9 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - ENV=development
+      - ENV=${ENV:-development}
+      - SECRET_KEY=${SECRET_KEY:-}
+      - SECUREBUILD_API_KEY=${SECUREBUILD_API_KEY:-}
     volumes:
       - ./backend:/app
     networks:
@@ -34,11 +36,11 @@ services:
   db:
     image: postgres:15-alpine
     environment:
-      POSTGRES_USER: securebuild
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: securebuild
+      POSTGRES_USER: ${POSTGRES_USER:-securebuild}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in environment or .env}
+      POSTGRES_DB: ${POSTGRES_DB:-securebuild}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     networks:
       - securebuild-network
     volumes:
