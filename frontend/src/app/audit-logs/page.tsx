@@ -24,22 +24,39 @@ import { useApp } from '@/context/AppContext';
 import { formatDate } from '@/lib/utils';
 
 export default function AuditLogsPage() {
-  const { showToast } = useApp();
+  const { showToast, user } = useApp();
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
 
+  const canViewAudit = Boolean(
+    user && ['owner', 'admin', 'security_engineer'].includes(user.role)
+  );
+
   const loadLogs = async () => {
+    if (user && !canViewAudit) {
+      setAccessDenied(true);
+      setLogs([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setAccessDenied(false);
     try {
       const data = await api.getAuditLogs();
       setLogs(data);
-    } catch (e) {
-      console.error(e);
-      showToast('Failed to load audit logs', 'error');
+    } catch (e: any) {
+      if (String(e?.message || '').includes('403')) {
+        setAccessDenied(true);
+        showToast('Access restricted: Audit logs require Security Engineer, Admin, or Owner role.', 'warning');
+      } else {
+        console.warn('Failed to load audit logs:', e);
+        showToast('Failed to load audit logs', 'error');
+      }
     } finally {
       setLoading(false);
     }
@@ -47,7 +64,7 @@ export default function AuditLogsPage() {
 
   useEffect(() => {
     loadLogs();
-  }, []);
+  }, [canViewAudit]);
 
   const filteredLogs = logs.filter(log => {
     const matchesSearch = 
@@ -216,7 +233,9 @@ export default function AuditLogsPage() {
 
         {filteredLogs.length === 0 && !loading && (
           <div className="p-8 text-center text-slate-500 dark:text-slate-400 text-xs">
-            No audit events matched your search criteria.
+            {accessDenied
+              ? 'Access restricted: Security Audit Logs require Security Engineer, Admin, or Owner role.'
+              : 'No audit events matched your search criteria.'}
           </div>
         )}
       </div>

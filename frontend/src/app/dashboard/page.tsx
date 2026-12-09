@@ -59,22 +59,28 @@ export default function Dashboard() {
   const [remediationDrawerOpen, setRemediationDrawerOpen] = useState(false);
   const [activeRemediationData, setActiveRemediationData] = useState<AIRemediationData | null>(null);
 
+  const canViewAuditLogs = Boolean(
+    user && ['owner', 'admin', 'security_engineer'].includes(user.role)
+  );
+
   const loadDashboardData = async () => {
     setLoading(true);
     try {
-      const [overviewData, appsData, pipelineData, auditData] = await Promise.all([
+      const [overviewData, appsData, pipelineData, activityOrAuditData] = await Promise.all([
         api.getDashboardOverview(),
         api.getApplications(),
         api.getPipelines(),
-        api.getAuditLogs()
+        canViewAuditLogs
+          ? api.getAuditLogs().catch(() => [])
+          : api.getRecentActivity().catch(() => [])
       ]);
       setStats(overviewData);
       setApps(appsData);
       setPipelines(pipelineData);
-      setAuditLogs(auditData);
+      setAuditLogs(activityOrAuditData);
       setLastRefreshed(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     } catch (e) {
-      console.error(e);
+      console.warn('Dashboard telemetry load error:', e);
     } finally {
       setLoading(false);
     }
@@ -82,7 +88,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     loadDashboardData();
-  }, []);
+  }, [canViewAuditLogs]);
 
   const handleQuickScan = async () => {
     setQuickScanTriggered(true);
@@ -91,8 +97,8 @@ export default function Dashboard() {
       await api.triggerAllScans();
       showToast('✓ Rapid multi-vector scans completed across all active services', 'success');
       loadDashboardData();
-    } catch {
-      showToast('Scan execution failed', 'error');
+    } catch (e: any) {
+      showToast(e?.message || 'Scan execution failed', 'error');
     } finally {
       setQuickScanTriggered(false);
     }

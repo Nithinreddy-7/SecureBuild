@@ -126,37 +126,82 @@ export const api = {
     return data;
   },
 
+  async getOAuthProviders(): Promise<{
+    google: { configured: boolean; missing_env?: string[] };
+    github: { configured: boolean; missing_env?: string[] };
+  }> {
+    return safeFetch(
+      '/auth/oauth/providers',
+      { method: 'GET' },
+      {
+        google: { configured: false, missing_env: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'] },
+        github: { configured: false, missing_env: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'] },
+      }
+    );
+  },
+
+  async getOAuthAuthorizeUrl(provider: 'google' | 'github', redirectUri: string): Promise<{ authorize_url: string }> {
+    const res = await fetch(
+      `${API_BASE_URL}/auth/oauth/${provider}/authorize?redirect_uri=${encodeURIComponent(redirectUri)}`,
+      { method: 'GET', signal: AbortSignal.timeout(6000) }
+    );
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.detail || `Failed to initiate ${provider} OAuth`);
+      err.status = res.status;
+      throw err;
+    }
+    return await res.json();
+  },
+
+  async exchangeOAuthCode(provider: 'google' | 'github', code: string, state: string, redirectUri: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/auth/oauth/${provider}/callback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, state, redirect_uri: redirectUri }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.detail || `${provider} OAuth callback failed`);
+      err.status = res.status;
+      throw err;
+    }
+    const data = await res.json();
+    if (typeof window !== 'undefined') {
+      if (data.token) localStorage.setItem('securebuild_token', data.token);
+      if (data.user) localStorage.setItem('securebuild_user', JSON.stringify(data.user));
+    }
+    return data;
+  },
+
   async getMe(): Promise<any> {
     if (typeof window !== 'undefined' && !localStorage.getItem('securebuild_token')) {
       return null;
     }
-    try {
-      const res = await fetch(`${API_BASE_URL}/auth/me`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeader(),
-        },
-        signal: AbortSignal.timeout(6000),
-      });
-      if (res.status === 401) {
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('securebuild_token');
-          localStorage.removeItem('securebuild_user');
-        }
-        return null;
+    const res = await fetch(`${API_BASE_URL}/auth/me`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.status === 401 || res.status === 403) {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('securebuild_token');
+        localStorage.removeItem('securebuild_user');
       }
-      if (res.ok) {
-        const user = await res.json();
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('securebuild_user', JSON.stringify(user));
-        }
-        return user;
-      }
-    } catch {
       return null;
     }
-    return null;
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const user = await res.json();
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('securebuild_user', JSON.stringify(user));
+    }
+    return user;
   },
 
   async logout(): Promise<void> {
@@ -378,8 +423,11 @@ export const api = {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
-    if (res.ok) return await res.json();
-    return mockScanResults;
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || 'Fleet scan failed');
+    }
+    return await res.json();
   },
 
   // --- SBOM ---
@@ -540,6 +588,10 @@ export const api = {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || 'Advisory feed synchronization failed');
+    }
     return await res.json();
   },
 
@@ -553,6 +605,10 @@ export const api = {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Connection test failed for ${name}`);
+    }
     return await res.json();
   },
 
@@ -562,6 +618,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify(payload)
     });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Failed to configure ${name}`);
+    }
     return await res.json();
   },
 
@@ -570,6 +630,10 @@ export const api = {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Failed to disconnect ${name}`);
+    }
     return await res.json();
   },
 
@@ -579,6 +643,6 @@ export const api = {
     if (filterAction && filterAction !== 'ALL') {
       url += `?action=${encodeURIComponent(filterAction)}`;
     }
-    return safeFetch<AuditLogItem[]>(url, { method: 'GET' }, []);
+    return safeFetch<AuditLogItem[]>(url, { method: 'GET' });
   }
 };

@@ -155,6 +155,53 @@ class SecurityHardeningTests(unittest.TestCase):
         )
         self.assertIn(res_dummy_token.status_code, (401, 501))
 
+    def test_oauth_providers_and_authorize_redirect_validation(self):
+        # Discover status safely without exposing secrets
+        prov_res = self.client.get("/api/v1/auth/oauth/providers")
+        self.assertEqual(prov_res.status_code, 200)
+        body = prov_res.json()
+        self.assertIn("google", body)
+        self.assertIn("github", body)
+
+        # With client creds configured temporarily, test authorize + forged callback rejection
+        prev_gid = os.environ.get("GOOGLE_CLIENT_ID")
+        prev_gsec = os.environ.get("GOOGLE_CLIENT_SECRET")
+        try:
+            os.environ["GOOGLE_CLIENT_ID"] = "test-google-client-id"
+            os.environ["GOOGLE_CLIENT_SECRET"] = "test-google-client-secret"
+
+            bad_redir = self.client.get(
+                "/api/v1/auth/oauth/google/authorize",
+                params={"redirect_uri": "https://evil.example/login"},
+            )
+            self.assertEqual(bad_redir.status_code, 400)
+
+            good_redir = self.client.get(
+                "/api/v1/auth/oauth/google/authorize",
+                params={"redirect_uri": "http://localhost:3000/login?oauth_provider=google"},
+            )
+            self.assertEqual(good_redir.status_code, 200)
+            self.assertIn("accounts.google.com", good_redir.json()["authorize_url"])
+
+            forged_cb = self.client.post(
+                "/api/v1/auth/oauth/google/callback",
+                json={
+                    "code": "fake-code",
+                    "state": "forged-state",
+                    "redirect_uri": "http://localhost:3000/login?oauth_provider=google",
+                },
+            )
+            self.assertEqual(forged_cb.status_code, 401)
+        finally:
+            if prev_gid is None:
+                os.environ.pop("GOOGLE_CLIENT_ID", None)
+            else:
+                os.environ["GOOGLE_CLIENT_ID"] = prev_gid
+            if prev_gsec is None:
+                os.environ.pop("GOOGLE_CLIENT_SECRET", None)
+            else:
+                os.environ["GOOGLE_CLIENT_SECRET"] = prev_gsec
+
     def test_default_placeholder_runner_key_is_rejected(self):
         res = self.client.post(
             "/api/v1/webhooks/notify",

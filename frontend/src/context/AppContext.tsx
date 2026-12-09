@@ -43,7 +43,8 @@ interface AppContextType {
   isAuthenticated: boolean;
   isAuthLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  socialLogin: (provider: 'google' | 'github', email: string, name: string, avatar?: string) => Promise<void>;
+  socialLogin: (provider: 'google' | 'github', email: string, name: string, avatar?: string, idToken?: string) => Promise<void>;
+  completeOAuthCallback: (provider: 'google' | 'github', code: string, state: string, redirectUri: string) => Promise<void>;
   register: (email: string, name: string, password: string, role?: string) => Promise<void>;
   logout: () => void;
   updateUser: (data: Partial<UserProfile>) => void;
@@ -235,22 +236,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 4500);
   }, []);
 
+  const applyAuthenticatedUser = useCallback((rawUser: any): UserProfile => {
+    const profile: UserProfile = {
+      id: rawUser.id,
+      name: rawUser.name,
+      email: rawUser.email,
+      role: rawUser.role || 'viewer',
+      organization: rawUser.organization || 'Acme Global Infrastructure',
+      avatar: rawUser.avatar || 'US',
+      twoFactorEnabled: rawUser.two_factor_enabled ?? true,
+      apiKeyCount: rawUser.apiKeyCount ?? 3,
+    };
+    setUser(profile);
+    setIsAuthenticated(true);
+    localStorage.setItem('securebuild_user', JSON.stringify(profile));
+    return profile;
+  }, []);
+
   const login = async (email: string, password: string) => {
     try {
       const res = await api.login(email, password);
       if (res && res.user) {
-        const profile: UserProfile = {
-          id: res.user.id,
-          name: res.user.name,
-          email: res.user.email,
-          role: res.user.role || 'viewer',
-          organization: res.user.organization || 'Acme Global Infrastructure',
-          avatar: res.user.avatar || 'US',
-          twoFactorEnabled: res.user.two_factor_enabled ?? true,
-        };
-        setUser(profile);
-        setIsAuthenticated(true);
-        localStorage.setItem('securebuild_user', JSON.stringify(profile));
+        const profile = applyAuthenticatedUser(res.user);
         showToast(`Welcome back, ${profile.name}!`, 'success');
         return;
       }
@@ -261,26 +268,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const socialLogin = async (provider: 'google' | 'github', email: string, name: string, avatar?: string) => {
+  const socialLogin = async (provider: 'google' | 'github', email: string, name: string, avatar?: string, idToken?: string) => {
     try {
-      const res = await api.socialLogin(provider, email, name, avatar);
+      const res = await api.socialLogin(provider, email, name, avatar, idToken);
       if (res && res.user) {
-        const profile: UserProfile = {
-          id: res.user.id,
-          name: res.user.name,
-          email: res.user.email,
-          role: res.user.role || 'viewer',
-          organization: res.user.organization || 'Acme Global Infrastructure',
-          avatar: res.user.avatar || 'US',
-          twoFactorEnabled: res.user.two_factor_enabled ?? true,
-        };
-        setUser(profile);
-        setIsAuthenticated(true);
-        localStorage.setItem('securebuild_user', JSON.stringify(profile));
+        const profile = applyAuthenticatedUser(res.user);
         showToast(`Welcome, ${profile.name}! Signed in with ${provider === 'google' ? 'Google' : 'GitHub'}.`, 'success');
+        return;
       }
+      throw new Error('Authentication failed');
     } catch (err: any) {
       showToast(err?.message || 'Authentication failed. Please try again.', 'error');
+      throw err;
+    }
+  };
+
+  const completeOAuthCallback = async (provider: 'google' | 'github', code: string, state: string, redirectUri: string) => {
+    try {
+      const res = await api.exchangeOAuthCode(provider, code, state, redirectUri);
+      if (res && res.user) {
+        const profile = applyAuthenticatedUser(res.user);
+        showToast(`Welcome, ${profile.name}! Signed in with ${provider === 'google' ? 'Google' : 'GitHub'}.`, 'success');
+        return;
+      }
+      throw new Error('OAuth callback failed');
+    } catch (err: any) {
+      showToast(err?.message || 'OAuth authentication failed. Please try again.', 'error');
       throw err;
     }
   };
@@ -289,20 +302,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await api.register(email, name, password, role);
       if (res && res.user) {
-        const profile: UserProfile = {
-          id: res.user.id,
-          name: res.user.name,
-          email: res.user.email,
-          role: res.user.role || role,
-          organization: res.user.organization || 'Acme Global Infrastructure',
-          avatar: res.user.avatar || 'US',
-          twoFactorEnabled: res.user.two_factor_enabled ?? true,
-        };
-        setUser(profile);
-        setIsAuthenticated(true);
-        localStorage.setItem('securebuild_user', JSON.stringify(profile));
+        const profile = applyAuthenticatedUser(res.user);
         showToast(`Welcome to SecureBuild, ${profile.name}!`, 'success');
+        return;
       }
+      throw new Error('Registration failed');
     } catch (err: any) {
       showToast(err.message || 'Registration failed', 'error');
       throw err;
@@ -368,6 +372,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isAuthLoading,
         login,
         socialLogin,
+        completeOAuthCallback,
         register,
         logout,
         updateUser,

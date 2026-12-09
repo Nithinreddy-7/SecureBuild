@@ -3,7 +3,7 @@ import asyncio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from config import settings
+from config import settings  # noqa: E402 - loads .env before downstream os.getenv calls
 from database import engine, Base
 from routers import (
     apps_router, sbom_router, vulns_router, scans_router,
