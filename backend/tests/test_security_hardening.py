@@ -301,6 +301,40 @@ class SecurityHardeningTests(unittest.TestCase):
         )
         self.assertEqual(res_upload.status_code, 413)
 
+    def test_vercel_database_url_and_allowed_origins(self):
+        from config import resolve_database_url, get_allowed_origins
+
+        prev_db = os.environ.get("DATABASE_URL")
+        prev_vercel = os.environ.get("VERCEL")
+        prev_prod = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")
+        try:
+            os.environ.pop("DATABASE_URL", None)
+            os.environ["VERCEL"] = "1"
+            self.assertEqual(resolve_database_url(), "sqlite+aiosqlite:////tmp/securebuild.db")
+
+            os.environ["DATABASE_URL"] = "postgresql://u:p@ep-demo.neon.tech/db?sslmode=require&channel_binding=require"
+            self.assertEqual(
+                resolve_database_url(),
+                "postgresql+asyncpg://u:p@ep-demo.neon.tech/db?ssl=require",
+            )
+
+            os.environ["VERCEL_PROJECT_PRODUCTION_URL"] = "securebuild-demo.vercel.app"
+            origins = get_allowed_origins()
+            self.assertIn("https://securebuild-demo.vercel.app", origins)
+        finally:
+            if prev_db is None:
+                os.environ.pop("DATABASE_URL", None)
+            else:
+                os.environ["DATABASE_URL"] = prev_db
+            if prev_vercel is None:
+                os.environ.pop("VERCEL", None)
+            else:
+                os.environ["VERCEL"] = prev_vercel
+            if prev_prod is None:
+                os.environ.pop("VERCEL_PROJECT_PRODUCTION_URL", None)
+            else:
+                os.environ["VERCEL_PROJECT_PRODUCTION_URL"] = prev_prod
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
 
+from config import get_allowed_origins
 from database import get_db
 from models.user import User
 from utils.auth import (
@@ -261,14 +262,7 @@ def _validate_oauth_redirect_uri(redirect_uri: str) -> str:
     """Validate OAuth redirect URI strictly against allowed origins and /login path."""
     parsed = urlparse((redirect_uri or "").strip())
     origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
-    allowed_origins = {
-        o.strip().rstrip("/")
-        for o in os.getenv(
-            "ALLOWED_ORIGINS",
-            "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000"
-        ).split(",")
-        if o.strip()
-    }
+    allowed_origins = set(get_allowed_origins())
     if parsed.scheme not in ("http", "https") or origin not in allowed_origins or parsed.path != "/login":
         raise HTTPException(status_code=400, detail="Invalid or unauthorized OAuth redirect_uri.")
     return redirect_uri.strip()

@@ -1,9 +1,11 @@
 import os
 import asyncio
-from fastapi import FastAPI
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from config import settings  # noqa: E402 - loads .env before downstream os.getenv calls
+from config import settings, get_allowed_origins  # noqa: E402 - loads .env before downstream os.getenv calls
 from database import engine, Base
 from routers import (
     apps_router, sbom_router, vulns_router, scans_router,
@@ -14,21 +16,45 @@ from routers import (
 from tasks.continuous_monitor import continuous_monitor_task
 from tasks.scheduled_scans import scheduled_scan_task
 
-import logging
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="SecureBuild 2.0 API", version="2.0.0")
+_db_init_lock = asyncio.Lock()
+_db_initialized = False
 
-ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv(
-        "ALLOWED_ORIGINS",
-        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000"
-    ).split(",")
-    if origin.strip()
-]
+
+async def ensure_db_initialized() -> None:
+    """Create database tables once per process (works even if serverless skips lifespan)."""
+    global _db_initialized
+    if _db_initialized:
+        return
+    async with _db_init_lock:
+        if _db_initialized:
+            return
+        logger.info("Initializing database schema...")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        _db_initialized = True
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await ensure_db_initialized()
+    bg_tasks = []
+    if not os.getenv("VERCEL"):
+        logger.info("Starting background tasks...")
+        bg_tasks.append(asyncio.create_task(continuous_monitor_task()))
+        bg_tasks.append(asyncio.create_task(scheduled_scan_task()))
+    try:
+        yield
+    finally:
+        for task in bg_tasks:
+            task.cancel()
+
+
+app = FastAPI(title="SecureBuild 2.0 API", version="2.0.0", lifespan=lifespan)
+
+ALLOWED_ORIGINS = get_allowed_origins()
 
 app.add_middleware(
     CORSMiddleware,
@@ -38,19 +64,23 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-SecureBuild-Key"],
 )
 
-@app.on_event("startup")
-async def startup_event():
-    logger.info("Initializing database schema...")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    
-    logger.info("Starting background tasks...")
-    asyncio.create_task(continuous_monitor_task())
-    asyncio.create_task(scheduled_scan_task())
+
+@app.middleware("http")
+async def init_db_middleware(request: Request, call_next):
+    if request.url.path != "/health":
+        await ensure_db_initialized()
+    return await call_next(request)
+
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy", "version": "2.0.0", "platform": "SecureBuild Enterprise AppSec"}
+    return {
+        "status": "healthy",
+        "version": "2.0.0",
+        "platform": "SecureBuild Enterprise AppSec",
+        "runtime": "vercel" if os.getenv("VERCEL") else "server",
+    }
+
 
 app.include_router(auth_router, prefix=f"{settings.API_V1_STR}/auth", tags=["auth"])
 app.include_router(apps_router, prefix=f"{settings.API_V1_STR}/applications", tags=["applications"])

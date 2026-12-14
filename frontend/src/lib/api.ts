@@ -27,7 +27,54 @@ import {
   TeamMember
 } from './types';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+function isLocalHostname(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+}
+
+export function getApiBaseUrl(): string {
+  const raw = (process.env.NEXT_PUBLIC_API_URL || '').trim().replace(/\/+$/, '');
+  const isBrowser = typeof window !== 'undefined';
+  const isLocalBrowser = isBrowser ? isLocalHostname(window.location.hostname) : true;
+
+  if (raw) {
+    // Support relative paths (e.g. "/api/v1") for same-origin Vercel deployments
+    if (raw.startsWith('/')) {
+      return raw;
+    }
+    try {
+      const parsed = new URL(raw);
+      // Never try to call a visitor's localhost from a public deployment (e.g. *.vercel.app)
+      if (!isLocalBrowser && isLocalHostname(parsed.hostname)) {
+        return '/api/v1';
+      }
+      // Normalize bare origin (e.g. "https://api.example.com" -> "https://api.example.com/api/v1")
+      if (!parsed.pathname || parsed.pathname === '/') {
+        return `${parsed.origin}/api/v1`;
+      }
+      return raw;
+    } catch {
+      return raw;
+    }
+  }
+
+  if (isBrowser && !isLocalBrowser) {
+    return '/api/v1';
+  }
+  return 'http://localhost:8000/api/v1';
+}
+
+function buildUnreachableApiMessage(baseUrl: string): string {
+  const isBrowser = typeof window !== 'undefined';
+  const isLocalBrowser = isBrowser ? isLocalHostname(window.location.hostname) : true;
+  if (!isLocalBrowser) {
+    return (
+      `Unable to reach the SecureBuild API at "${baseUrl}". ` +
+      `On Vercel, set Project Root Directory to "." (repo root) so vercel.json deploys the FastAPI backend alongside Next.js, ` +
+      `or set NEXT_PUBLIC_API_URL to your deployed FastAPI backend URL.`
+    );
+  }
+  return `Unable to reach the backend API at "${baseUrl}". Ensure the FastAPI server is running on port 8000.`;
+}
 
 function getAuthHeader(): Record<string, string> {
   if (typeof window === 'undefined') return {};
@@ -35,21 +82,67 @@ function getAuthHeader(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-async function safeFetch<T>(endpoint: string, options?: RequestInit, fallback?: T): Promise<T> {
+async function fetchAuthJson(path: string, options: RequestInit, fallbackError: string, timeoutMs = 12000): Promise<any> {
+  const baseUrl = getApiBaseUrl();
+  let res: Response;
   try {
-    const res = await fetch(`${API_BASE_URL}${endpoint}`, {
+    res = await fetch(`${baseUrl}${path}`, {
+      ...options,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err: any) {
+    const wrapped: any = new Error(buildUnreachableApiMessage(baseUrl));
+    wrapped.cause = err;
+    wrapped.isNetworkError = true;
+    throw wrapped;
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+
+  if (!res.ok) {
+    if (!isJson && res.status === 404) {
+      const wrapped: any = new Error(buildUnreachableApiMessage(baseUrl));
+      wrapped.status = 404;
+      wrapped.isNetworkError = true;
+      throw wrapped;
+    }
+    const errData = isJson ? await res.json().catch(() => ({})) : {};
+    const err: any = new Error(errData.detail || fallbackError);
+    err.status = res.status;
+    throw err;
+  }
+
+  if (!isJson) {
+    const wrapped: any = new Error(buildUnreachableApiMessage(baseUrl));
+    wrapped.isNetworkError = true;
+    throw wrapped;
+  }
+
+  return await res.json();
+}
+
+async function safeFetch<T>(endpoint: string, options?: RequestInit, fallback?: T): Promise<T> {
+  const baseUrl = getApiBaseUrl();
+  try {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
       ...options,
       headers: {
         'Content-Type': 'application/json',
         ...getAuthHeader(),
         ...(options?.headers || {}),
       },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(12000),
     });
 
     if (!res.ok) {
       console.warn(`[API] ${endpoint} returned ${res.status}`);
       return fallback !== undefined ? fallback : Promise.reject(new Error(`HTTP ${res.status}`));
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return fallback !== undefined ? fallback : Promise.reject(new Error('Unexpected non-JSON response'));
     }
 
     const data = await res.json();
@@ -66,18 +159,15 @@ async function safeFetch<T>(endpoint: string, options?: RequestInit, fallback?: 
 export const api = {
   // --- Authentication & Team ---
   async login(email: string, password: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      const err: any = new Error(errData.detail || 'Invalid email or password');
-      err.status = res.status;
-      throw err;
-    }
-    const data = await res.json();
+    const data = await fetchAuthJson(
+      '/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      },
+      'Invalid email or password'
+    );
     if (typeof window !== 'undefined') {
       if (data.token) localStorage.setItem('securebuild_token', data.token);
       if (data.user) localStorage.setItem('securebuild_user', JSON.stringify(data.user));
@@ -86,18 +176,15 @@ export const api = {
   },
 
   async register(email: string, name: string, password: string, role = 'developer'): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, name, password, role }),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      const err: any = new Error(errData.detail || 'Registration failed');
-      err.status = res.status;
-      throw err;
-    }
-    const data = await res.json();
+    const data = await fetchAuthJson(
+      '/auth/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, name, password, role }),
+      },
+      'Registration failed'
+    );
     if (typeof window !== 'undefined') {
       if (data.token) localStorage.setItem('securebuild_token', data.token);
       if (data.user) localStorage.setItem('securebuild_user', JSON.stringify(data.user));
@@ -106,19 +193,15 @@ export const api = {
   },
 
   async socialLogin(provider: 'google' | 'github', email: string, name: string, avatar?: string, idToken?: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/auth/social-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider, email, name, avatar, id_token: idToken }),
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      const err: any = new Error(errData.detail || 'Social authentication failed');
-      err.status = res.status;
-      throw err;
-    }
-    const data = await res.json();
+    const data = await fetchAuthJson(
+      '/auth/social-login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, email, name, avatar, id_token: idToken }),
+      },
+      'Social authentication failed'
+    );
     if (typeof window !== 'undefined') {
       if (data.token) localStorage.setItem('securebuild_token', data.token);
       if (data.user) localStorage.setItem('securebuild_user', JSON.stringify(data.user));
@@ -129,45 +212,54 @@ export const api = {
   async getOAuthProviders(): Promise<{
     google: { configured: boolean; missing_env?: string[] };
     github: { configured: boolean; missing_env?: string[] };
+    reachable: boolean;
+    errorMessage?: string;
   }> {
-    return safeFetch(
-      '/auth/oauth/providers',
-      { method: 'GET' },
-      {
-        google: { configured: false, missing_env: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'] },
-        github: { configured: false, missing_env: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'] },
+    const baseUrl = getApiBaseUrl();
+    const fallback = {
+      google: { configured: false, missing_env: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'] },
+      github: { configured: false, missing_env: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'] },
+      reachable: false,
+      errorMessage: buildUnreachableApiMessage(baseUrl),
+    };
+    try {
+      const res = await fetch(`${baseUrl}/auth/oauth/providers`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(12000),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        return fallback;
       }
-    );
+      const data = await res.json();
+      return {
+        google: data.google || fallback.google,
+        github: data.github || fallback.github,
+        reachable: true,
+      };
+    } catch {
+      return fallback;
+    }
   },
 
   async getOAuthAuthorizeUrl(provider: 'google' | 'github', redirectUri: string): Promise<{ authorize_url: string }> {
-    const res = await fetch(
-      `${API_BASE_URL}/auth/oauth/${provider}/authorize?redirect_uri=${encodeURIComponent(redirectUri)}`,
-      { method: 'GET', signal: AbortSignal.timeout(6000) }
+    return fetchAuthJson(
+      `/auth/oauth/${provider}/authorize?redirect_uri=${encodeURIComponent(redirectUri)}`,
+      { method: 'GET' },
+      `Failed to initiate ${provider} OAuth`
     );
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      const err: any = new Error(errData.detail || `Failed to initiate ${provider} OAuth`);
-      err.status = res.status;
-      throw err;
-    }
-    return await res.json();
   },
 
   async exchangeOAuthCode(provider: 'google' | 'github', code: string, state: string, redirectUri: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/auth/oauth/${provider}/callback`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, state, redirect_uri: redirectUri }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      const err: any = new Error(errData.detail || `${provider} OAuth callback failed`);
-      err.status = res.status;
-      throw err;
-    }
-    const data = await res.json();
+    const data = await fetchAuthJson(
+      `/auth/oauth/${provider}/callback`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, state, redirect_uri: redirectUri }),
+      },
+      `${provider} OAuth callback failed`
+    );
     if (typeof window !== 'undefined') {
       if (data.token) localStorage.setItem('securebuild_token', data.token);
       if (data.user) localStorage.setItem('securebuild_user', JSON.stringify(data.user));
@@ -179,13 +271,13 @@ export const api = {
     if (typeof window !== 'undefined' && !localStorage.getItem('securebuild_token')) {
       return null;
     }
-    const res = await fetch(`${API_BASE_URL}/auth/me`, {
+    const res = await fetch(`${getApiBaseUrl()}/auth/me`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
         ...getAuthHeader(),
       },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(12000),
     });
     if (res.status === 401 || res.status === 403) {
       if (typeof window !== 'undefined') {
@@ -197,6 +289,10 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error('Backend API unavailable');
+    }
     const user = await res.json();
     if (typeof window !== 'undefined') {
       localStorage.setItem('securebuild_user', JSON.stringify(user));
@@ -206,7 +302,7 @@ export const api = {
 
   async logout(): Promise<void> {
     try {
-      await fetch(`${API_BASE_URL}/auth/logout`, {
+      await fetch(`${getApiBaseUrl()}/auth/logout`, {
         method: 'POST',
         headers: { ...getAuthHeader() }
       });
@@ -235,7 +331,7 @@ export const api = {
   },
 
   async inviteTeamMember(name: string, email: string, role: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/auth/team/invite`, {
+    const res = await fetch(`${getApiBaseUrl()}/auth/team/invite`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify({ name, email, role }),
@@ -245,7 +341,7 @@ export const api = {
   },
 
   async removeTeamMember(id: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/auth/team/${id}`, {
+    const res = await fetch(`${getApiBaseUrl()}/auth/team/${id}`, {
       method: 'DELETE',
       headers: { ...getAuthHeader() },
     });
@@ -254,7 +350,7 @@ export const api = {
   },
 
   async updateMemberRole(id: string, role: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/auth/team/${id}/role`, {
+    const res = await fetch(`${getApiBaseUrl()}/auth/team/${id}/role`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify({ role }),
@@ -327,7 +423,7 @@ export const api = {
     language: string;
     description?: string;
   }): Promise<Application> {
-    const res = await fetch(`${API_BASE_URL}/applications/`, {
+    const res = await fetch(`${getApiBaseUrl()}/applications/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify(appData),
@@ -337,7 +433,7 @@ export const api = {
   },
 
   async updateApplication(id: string, appData: any): Promise<Application> {
-    const res = await fetch(`${API_BASE_URL}/applications/${id}`, {
+    const res = await fetch(`${getApiBaseUrl()}/applications/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify(appData),
@@ -348,7 +444,7 @@ export const api = {
 
   async deleteApplication(id: string): Promise<{ success: boolean }> {
     try {
-      const res = await fetch(`${API_BASE_URL}/applications/${id}`, {
+      const res = await fetch(`${getApiBaseUrl()}/applications/${id}`, {
         method: 'DELETE',
         headers: { ...getAuthHeader() }
       });
@@ -389,7 +485,7 @@ export const api = {
 
   async updateVulnerabilityStatus(id: string, status: string): Promise<any> {
     try {
-      const res = await fetch(`${API_BASE_URL}/vulnerabilities/${id}/status?status=${status}`, {
+      const res = await fetch(`${getApiBaseUrl()}/vulnerabilities/${id}/status?status=${status}`, {
         method: 'PATCH',
         headers: { ...getAuthHeader() }
       });
@@ -410,7 +506,7 @@ export const api = {
   },
 
   async triggerScan(appId: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/scans/trigger/${appId}`, {
+    const res = await fetch(`${getApiBaseUrl()}/scans/trigger/${appId}`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
@@ -419,7 +515,7 @@ export const api = {
   },
 
   async triggerAllScans(): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/scans/trigger-all`, {
+    const res = await fetch(`${getApiBaseUrl()}/scans/trigger-all`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
@@ -447,7 +543,7 @@ export const api = {
 
   async exportSBOM(appId: string): Promise<any> {
     try {
-      const res = await fetch(`${API_BASE_URL}/sboms/${appId}/export`, {
+      const res = await fetch(`${getApiBaseUrl()}/sboms/${appId}/export`, {
         headers: { ...getAuthHeader() }
       });
       if (res.ok) return await res.json();
@@ -473,7 +569,7 @@ export const api = {
   },
 
   async approveRemediation(id: string): Promise<{ message: string; status: string }> {
-    const res = await fetch(`${API_BASE_URL}/remediation/${id}/approve`, {
+    const res = await fetch(`${getApiBaseUrl()}/remediation/${id}/approve`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
@@ -482,7 +578,7 @@ export const api = {
   },
 
   async rejectRemediation(id: string): Promise<{ message: string; status: string }> {
-    const res = await fetch(`${API_BASE_URL}/remediation/${id}/reject`, {
+    const res = await fetch(`${getApiBaseUrl()}/remediation/${id}/reject`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
@@ -500,7 +596,7 @@ export const api = {
   },
 
   async triggerPipeline(appId: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/pipelines/trigger/${appId}`, {
+    const res = await fetch(`${getApiBaseUrl()}/pipelines/trigger/${appId}`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
@@ -509,7 +605,7 @@ export const api = {
   },
 
   async rerunPipeline(runId: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/pipelines/${runId}/rerun`, {
+    const res = await fetch(`${getApiBaseUrl()}/pipelines/${runId}/rerun`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
@@ -523,7 +619,7 @@ export const api = {
   },
 
   async togglePolicy(ruleId: string): Promise<PolicyItem> {
-    const res = await fetch(`${API_BASE_URL}/policies/${ruleId}/toggle`, {
+    const res = await fetch(`${getApiBaseUrl()}/policies/${ruleId}/toggle`, {
       method: 'PATCH',
       headers: { ...getAuthHeader() }
     });
@@ -543,7 +639,7 @@ export const api = {
   },
 
   async evaluateGateRaw(payload: any): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/gates/policy`, {
+    const res = await fetch(`${getApiBaseUrl()}/gates/policy`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify(payload)
@@ -584,7 +680,7 @@ export const api = {
   },
 
   async syncAdvisories(): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/monitoring/sync-advisories`, {
+    const res = await fetch(`${getApiBaseUrl()}/monitoring/sync-advisories`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
@@ -601,7 +697,7 @@ export const api = {
   },
 
   async testIntegration(name: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/integrations/${name}/test`, {
+    const res = await fetch(`${getApiBaseUrl()}/integrations/${name}/test`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });
@@ -613,7 +709,7 @@ export const api = {
   },
 
   async configureIntegration(name: string, payload: any): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/integrations/${name}/configure`, {
+    const res = await fetch(`${getApiBaseUrl()}/integrations/${name}/configure`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify(payload)
@@ -626,7 +722,7 @@ export const api = {
   },
 
   async disconnectIntegration(name: string): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/integrations/${name}/disconnect`, {
+    const res = await fetch(`${getApiBaseUrl()}/integrations/${name}/disconnect`, {
       method: 'POST',
       headers: { ...getAuthHeader() }
     });

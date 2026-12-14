@@ -54,6 +54,7 @@ export default function LoginPage() {
     github: { configured: false, missing_env: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'] },
   });
   const [providersLoaded, setProvidersLoaded] = useState(false);
+  const [apiUnreachableError, setApiUnreachableError] = useState<string | null>(null);
 
   // OAuth Setup Info Dialog (shown only when provider is unconfigured)
   const [setupModal, setSetupModal] = useState<{
@@ -68,7 +69,8 @@ export default function LoginPage() {
     api.getOAuthProviders()
       .then((res) => {
         if (active && res) {
-          setProviders(res);
+          setProviders({ google: res.google, github: res.github });
+          setApiUnreachableError(res.reachable ? null : (res.errorMessage || 'Backend API is unreachable.'));
         }
       })
       .finally(() => {
@@ -286,12 +288,14 @@ export default function LoginPage() {
               {providersLoaded && (
                 <span
                   className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                    providers.google.configured
-                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                      : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                    apiUnreachableError
+                      ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                      : providers.google.configured
+                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                        : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
                   }`}
                 >
-                  {providers.google.configured ? 'OAuth Ready' : 'Not Configured'}
+                  {apiUnreachableError ? 'API Offline' : providers.google.configured ? 'OAuth Ready' : 'Not Configured'}
                 </span>
               )}
             </button>
@@ -315,12 +319,14 @@ export default function LoginPage() {
               {providersLoaded && (
                 <span
                   className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                    providers.github.configured
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                      : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                    apiUnreachableError
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                      : providers.github.configured
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                   }`}
                 >
-                  {providers.github.configured ? 'OAuth Ready' : 'Not Configured'}
+                  {apiUnreachableError ? 'API Offline' : providers.github.configured ? 'OAuth Ready' : 'Not Configured'}
                 </span>
               )}
             </button>
@@ -363,6 +369,14 @@ export default function LoginPage() {
               Create Account
             </button>
           </div>
+
+          {/* API Reachability Warning */}
+          {apiUnreachableError && (
+            <div className="mb-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0 text-amber-500 mt-0.5" />
+              <span>{apiUnreachableError}</span>
+            </div>
+          )}
 
           {/* Error Message */}
           {error && (
